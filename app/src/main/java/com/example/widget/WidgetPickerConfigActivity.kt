@@ -341,6 +341,7 @@ class WidgetPickerConfigActivity : ComponentActivity() {
             appWidgetId = appWidgetId,
             forceRerender = true
         )
+        WidgetBackgroundUpdateScheduler.syncSchedule(applicationContext)
         val resultValue = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         setResult(RESULT_OK, resultValue)
         finish()
@@ -358,7 +359,8 @@ class WidgetPickerConfigActivity : ComponentActivity() {
             jsCode = template.jsCode,
             sizePreset = template.sizePreset,
             favorite = false,
-            useMaterialTokens = true
+            useMaterialTokens = true,
+            refreshIntervalSeconds = template.refreshInterval.seconds
         ).getOrNull()
 
         if (createdId != null && createdId > 0L) {
@@ -370,6 +372,7 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                 appWidgetId = appWidgetId,
                 forceRerender = true
             )
+            WidgetBackgroundUpdateScheduler.syncSchedule(applicationContext)
             val resultValue = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             setResult(RESULT_OK, resultValue)
         }

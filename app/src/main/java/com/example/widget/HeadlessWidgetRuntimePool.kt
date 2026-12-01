@@ -112,7 +112,8 @@ object HeadlessWidgetRuntimePool {
         appWidgetId: Int,
         widget: WidgetEntity,
         minWidthDp: Int = 0,
-        minHeightDp: Int = 0
+        minHeightDp: Int = 0,
+        forceTickOrReload: Boolean = false
     ): Result<Unit> = runtimeMutex.withLock {
         val appContext = context.applicationContext
         val themePrefs = runCatching {
@@ -135,15 +136,40 @@ object HeadlessWidgetRuntimePool {
         )
         val signature = htmlDoc.hashCode()
 
-        val entry = ensureLoadedEntry(
+        val initialLoad = ensureLoadedEntry(
             appContext = appContext,
             appWidgetId = appWidgetId,
             localWidgetId = widget.id,
             htmlDocument = htmlDoc,
             signature = signature,
             widthPx = widthPx,
-            heightPx = heightPx
+            heightPx = heightPx,
+            forceReload = false
         ) ?: return Result.failure(IllegalStateException("Не удалось инициализировать WebView"))
+
+        var entry = initialLoad.first
+        val wasReused = initialLoad.second
+
+        if (forceTickOrReload && wasReused) {
+            val tickOutcome = withContext(Dispatchers.Main.immediate) {
+                evaluateWidgetUpdateHookOnMain(entry.webView)
+            }
+            if (tickOutcome == "hook") {
+                delay(90L)
+            } else {
+                val reloaded = ensureLoadedEntry(
+                    appContext = appContext,
+                    appWidgetId = appWidgetId,
+                    localWidgetId = widget.id,
+                    htmlDocument = htmlDoc,
+                    signature = signature,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    forceReload = true
+                ) ?: return Result.failure(IllegalStateException("Не удалось обновить WebView"))
+                entry = reloaded.first
+            }
+        }
 
         val bitmap = withContext(Dispatchers.Main.immediate) {
             captureBitmapOnMain(entry.webView, widthPx, heightPx)
@@ -189,8 +215,9 @@ object HeadlessWidgetRuntimePool {
             htmlDocument = htmlDoc,
             signature = signature,
             widthPx = widthPx,
-            heightPx = heightPx
-        ) ?: return Result.failure(IllegalStateException("Не удалось инициализировать WebView"))
+            heightPx = heightPx,
+            forceReload = false
+        )?.first ?: return Result.failure(IllegalStateException("Не удалось инициализировать WebView"))
 
         val bitmap = withContext(Dispatchers.Main.immediate) {
             executeTapAndCaptureOnMain(
@@ -271,10 +298,12 @@ object HeadlessWidgetRuntimePool {
         htmlDocument: String,
         signature: Int,
         widthPx: Int,
-        heightPx: Int
-    ): RuntimeEntry? = withContext(Dispatchers.Main.immediate) {
+        heightPx: Int,
+        forceReload: Boolean
+    ): Pair<RuntimeEntry, Boolean>? = withContext(Dispatchers.Main.immediate) {
         val existing = entries[appWidgetId]
-        if (existing != null &&
+        if (!forceReload &&
+            existing != null &&
             existing.localWidgetId == localWidgetId &&
             existing.contentSignature == signature
         ) {
@@ -288,7 +317,7 @@ object HeadlessWidgetRuntimePool {
                 existing.webView.layout(0, 0, widthPx, heightPx)
                 delay(60L)
             }
-            return@withContext existing
+            return@withContext existing to true
         }
 
         existing?.let { old ->
@@ -362,7 +391,29 @@ object HeadlessWidgetRuntimePool {
             contentSignature = signature,
             widthPx = widthPx,
             heightPx = heightPx
-        ).also { entries[appWidgetId] = it }
+        ).also { entries[appWidgetId] = it } to false
+    }
+
+    private suspend fun evaluateWidgetUpdateHookOnMain(webView: WebView): String? {
+        val script = """
+            (function() {
+              try {
+                if (typeof window.onWidgetUpdate === 'function') {
+                  window.onWidgetUpdate();
+                  return 'hook';
+                }
+              } catch (e) {}
+              return 'reload';
+            })();
+        """.trimIndent()
+        val raw = withTimeoutOrNull(800L) {
+            suspendCancellableCoroutine<String?> { cont ->
+                webView.evaluateJavascript(script) { value ->
+                    if (cont.isActive) cont.resume(value)
+                }
+            }
+        }
+        return raw?.trim()?.trim('"')
     }
 
     private suspend fun captureBitmapOnMain(

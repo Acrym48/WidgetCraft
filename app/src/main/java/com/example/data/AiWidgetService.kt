@@ -60,6 +60,7 @@ Rules:
 - Root container should fill 100% width and height with rounded corners (24px-28px) and responsive clamp/vmin padding.
 - Keep circular elements strictly 1:1 (aspect-ratio: 1 / 1; flex-shrink: 0) and use responsive vmin/clamp sizing so widgets never squash on compact 2x2 home screen cells.
 - Use smooth interactive JS with zero external CDN dependencies (everything self-contained).
+- For live clocks, timers, or periodic widgets, define `window.onWidgetUpdate = function() { ... };` so background refreshes update the view without losing state.
             """.trimIndent()
 
             val fullUserPrompt = if (modifyExisting) {

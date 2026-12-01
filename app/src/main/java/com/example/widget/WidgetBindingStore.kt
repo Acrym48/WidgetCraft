@@ -7,6 +7,7 @@ object WidgetBindingStore {
 
     private const val PREFS_NAME = "widgetcraft_appwidget_bindings"
     private const val KEY_PREFIX = "appwidget_"
+    private const val KEY_LAST_RENDER_PREFIX = "last_rendered_"
     private const val KEY_PENDING_PIN_ID = "pending_pin_local_widget_id"
     private const val KEY_PENDING_PIN_TIME = "pending_pin_timestamp"
     private const val PENDING_PIN_TTL_MS = 90_000L
@@ -26,11 +27,41 @@ object WidgetBindingStore {
         return id.takeIf { it > 0L }
     }
 
+    fun getAllBindings(context: Context): Map<Int, Long> {
+        val result = linkedMapOf<Int, Long>()
+        prefs(context).all.forEach { (key, value) ->
+            if (key.startsWith(KEY_PREFIX) && value is Long && value > 0L) {
+                val appWidgetId = key.removePrefix(KEY_PREFIX).toIntOrNull()
+                if (appWidgetId != null && appWidgetId > 0) {
+                    result[appWidgetId] = value
+                }
+            }
+        }
+        return result
+    }
+
+    fun markRenderedNow(
+        context: Context,
+        appWidgetId: Int,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
+        if (appWidgetId <= 0) return
+        prefs(context).edit()
+            .putLong("$KEY_LAST_RENDER_PREFIX$appWidgetId", timestampMillis)
+            .apply()
+    }
+
+    fun getLastRenderedAt(context: Context, appWidgetId: Int): Long {
+        if (appWidgetId <= 0) return 0L
+        return prefs(context).getLong("$KEY_LAST_RENDER_PREFIX$appWidgetId", 0L)
+    }
+
     fun unbindAll(context: Context, appWidgetIds: IntArray) {
         if (appWidgetIds.isEmpty()) return
         val editor = prefs(context).edit()
         appWidgetIds.forEach { appWidgetId ->
             editor.remove("$KEY_PREFIX$appWidgetId")
+            editor.remove("$KEY_LAST_RENDER_PREFIX$appWidgetId")
             runCatching { instanceSnapshotFile(context, appWidgetId).delete() }
         }
         editor.apply()

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.WidgetProject
+import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetSizePreset
 import com.example.ui.viewmodel.DashboardFilter
 import com.example.ui.viewmodel.UiState
@@ -488,6 +490,7 @@ private fun WidgetGalleryCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val preset = widget.resolvedSizePreset()
+    val refreshSeconds = widget.resolvedRefreshIntervalSeconds()
     val htmlDoc = remember(
         widget.htmlCode,
         widget.cssCode,
@@ -544,6 +547,31 @@ private fun WidgetGalleryCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (refreshSeconds > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Автообновление: ${WidgetRefreshInterval.formatLabel(refreshSeconds)}",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = WidgetRefreshInterval.formatShortLabel(refreshSeconds),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer

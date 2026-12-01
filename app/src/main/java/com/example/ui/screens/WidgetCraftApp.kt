@@ -140,6 +140,7 @@ import com.example.ui.webview.WidgetAspectStage
 import com.example.widget.HeadlessWidgetRuntimePool
 import com.example.widget.HtmlWidgetSnapshotRenderer
 import com.example.widget.PinWidgetResult
+import com.example.widget.WidgetBackgroundUpdateScheduler
 import com.example.widget.WidgetBindingStore
 import com.example.widget.WidgetCraftAppWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -174,6 +175,7 @@ private data class PendingArchiveExport(
     val jsCode: String,
     val sizePreset: WidgetSizePreset,
     val useMaterialTokens: Boolean,
+    val refreshIntervalSeconds: Int,
     val createdAtMillis: Long
 )
 
@@ -310,7 +312,8 @@ private fun WidgetCraftMainShell(
                         jsCode = pending.jsCode,
                         sizePreset = pending.sizePreset,
                         useMaterialTokens = pending.useMaterialTokens,
-                        createdAtMillis = pending.createdAtMillis
+                        createdAtMillis = pending.createdAtMillis,
+                        refreshIntervalSeconds = pending.refreshIntervalSeconds
                     )
                 } ?: error("Не удалось открыть файл для записи")
             }.onSuccess {
@@ -329,6 +332,7 @@ private fun WidgetCraftMainShell(
         jsCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
+        refreshIntervalSeconds: Int,
         createdAtMillis: Long
     ) {
         val resolvedCreatedAt = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -340,6 +344,7 @@ private fun WidgetCraftMainShell(
             jsCode = jsCode,
             sizePreset = sizePreset,
             useMaterialTokens = useMaterialTokens,
+            refreshIntervalSeconds = refreshIntervalSeconds,
             createdAtMillis = resolvedCreatedAt
         )
         val safeName = title.lowercase().replace(Regex("[^a-zа-я0-9]+"), "_").trim('_').ifBlank { "widget" }
@@ -354,6 +359,7 @@ private fun WidgetCraftMainShell(
         jsCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
+        refreshIntervalSeconds: Int,
         createdAtMillis: Long
     ) {
         val manifestJson = WidgetArchiveExporter.buildManifestJson(
@@ -361,7 +367,8 @@ private fun WidgetCraftMainShell(
             description = description,
             sizePreset = sizePreset,
             useMaterialTokens = useMaterialTokens,
-            createdAtMillis = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+            createdAtMillis = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            refreshIntervalSeconds = refreshIntervalSeconds
         )
         val shareText = buildString {
             appendLine("=== manifest.json ===")
@@ -754,6 +761,7 @@ private fun WidgetCraftMainShell(
                                         jsCode = widget.jsCode,
                                         sizePreset = widget.resolvedSizePreset(),
                                         useMaterialTokens = widget.useMaterialTokens,
+                                        refreshIntervalSeconds = widget.resolvedRefreshIntervalSeconds(),
                                         createdAtMillis = widget.createdAtMillis
                                     )
                                 },
@@ -772,6 +780,7 @@ private fun WidgetCraftMainShell(
                                     viewModel.deleteWidget(widget.id) { res ->
                                         scope.launch {
                                             res.onSuccess {
+                                                WidgetBackgroundUpdateScheduler.syncScheduleAsync(context)
                                                 snackbarHostState.showSnackbar("Виджет удалён")
                                             }.onFailure { err ->
                                                 snackbarHostState.showSnackbar("Ошибка удаления: ${err.localizedMessage}")
@@ -793,6 +802,7 @@ private fun WidgetCraftMainShell(
                                 onCssChange = viewModel::updateCssCode,
                                 onJsChange = viewModel::updateJsCode,
                                 onSizePresetChange = viewModel::updateSizePreset,
+                                onRefreshIntervalSecondsChange = viewModel::updateRefreshIntervalSeconds,
                                 onMaterialTokensChange = viewModel::updateUseMaterialTokens,
                                 onFavoriteChange = viewModel::updateEditorFavorite,
                                 onTabSelected = viewModel::selectCodeTab,
@@ -823,6 +833,7 @@ private fun WidgetCraftMainShell(
                                                         forceRerender = true
                                                     )
                                                 }
+                                                WidgetBackgroundUpdateScheduler.syncScheduleAsync(context)
                                                 snackbarHostState.showSnackbar("Виджет сохранён на устройстве")
                                             }.onFailure { err ->
                                                 snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка сохранения")
@@ -839,6 +850,7 @@ private fun WidgetCraftMainShell(
                                         jsCode = editorState.jsCode,
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
+                                        refreshIntervalSeconds = editorState.refreshIntervalSeconds,
                                         createdAtMillis = editorState.createdAtMillis
                                     )
                                 },
@@ -851,6 +863,7 @@ private fun WidgetCraftMainShell(
                                         jsCode = editorState.jsCode,
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
+                                        refreshIntervalSeconds = editorState.refreshIntervalSeconds,
                                         createdAtMillis = editorState.createdAtMillis
                                     )
                                 },

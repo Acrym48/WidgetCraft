@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddToHomeScreen
@@ -85,12 +86,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.WidgetRepository
 import com.example.model.AiProviderConfig
 import com.example.model.ConsoleEntry
 import com.example.model.ConsoleLevel
+import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetSizePreset
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.colorSchemeToCssTokens
@@ -113,6 +116,7 @@ fun StudioScreen(
     onCssChange: (String) -> Unit,
     onJsChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
+    onRefreshIntervalSecondsChange: (Int) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
     onTabSelected: (StudioCodeTab) -> Unit,
@@ -271,6 +275,7 @@ fun StudioScreen(
                     onCssChange = onCssChange,
                     onJsChange = onJsChange,
                     onSizePresetChange = onSizePresetChange,
+                    onRefreshIntervalSecondsChange = onRefreshIntervalSecondsChange,
                     onMaterialTokensChange = onMaterialTokensChange,
                     onFavoriteChange = onFavoriteChange,
                     onTabSelected = onTabSelected,
@@ -327,6 +332,7 @@ fun StudioScreen(
                     onCssChange = onCssChange,
                     onJsChange = onJsChange,
                     onSizePresetChange = onSizePresetChange,
+                    onRefreshIntervalSecondsChange = onRefreshIntervalSecondsChange,
                     onMaterialTokensChange = onMaterialTokensChange,
                     onFavoriteChange = onFavoriteChange,
                     onTabSelected = onTabSelected,
@@ -769,6 +775,7 @@ private fun CodeEditorPanel(
     onCssChange: (String) -> Unit,
     onJsChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
+    onRefreshIntervalSecondsChange: (Int) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
     onTabSelected: (StudioCodeTab) -> Unit,
@@ -844,6 +851,7 @@ private fun CodeEditorPanel(
                         onTitleChange = onTitleChange,
                         onDescriptionChange = onDescriptionChange,
                         onSizePresetChange = onSizePresetChange,
+                        onRefreshIntervalSecondsChange = onRefreshIntervalSecondsChange,
                         onMaterialTokensChange = onMaterialTokensChange,
                         onFavoriteChange = onFavoriteChange,
                         onExportWcr = onExportWcr,
@@ -966,6 +974,7 @@ private fun WidgetSettingsPane(
     onTitleChange: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
+    onRefreshIntervalSecondsChange: (Int) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
     onExportWcr: () -> Unit,
@@ -1014,6 +1023,97 @@ private fun WidgetSettingsPane(
                     label = { Text(preset.label) }
                 )
             }
+        }
+
+        val isCustomRefresh = remember(editorState.refreshIntervalSeconds) {
+            editorState.refreshIntervalSeconds > 0 &&
+                WidgetRefreshInterval.findPresetOrNull(editorState.refreshIntervalSeconds) == null
+        }
+        var customRefreshExpanded by remember(editorState.editingWidgetId) {
+            mutableStateOf(isCustomRefresh)
+        }
+        var customSecondsInput by remember(editorState.editingWidgetId) {
+            mutableStateOf(
+                if (isCustomRefresh) editorState.refreshIntervalSeconds.toString() else ""
+            )
+        }
+        LaunchedEffect(isCustomRefresh, editorState.refreshIntervalSeconds) {
+            if (isCustomRefresh) {
+                customRefreshExpanded = true
+                val targetStr = editorState.refreshIntervalSeconds.toString()
+                if (customSecondsInput.toIntOrNull() != editorState.refreshIntervalSeconds) {
+                    customSecondsInput = targetStr
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Фоновое обновление",
+                style = MaterialTheme.typography.titleSmall
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(WidgetRefreshInterval.entries) { interval ->
+                    FilterChip(
+                        selected = !customRefreshExpanded && editorState.refreshIntervalSeconds == interval.seconds,
+                        onClick = {
+                            customRefreshExpanded = false
+                            onRefreshIntervalSecondsChange(interval.seconds)
+                        },
+                        label = { Text(interval.label) },
+                        modifier = Modifier.testTag("settings_refresh_${interval.seconds}")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = customRefreshExpanded || isCustomRefresh,
+                        onClick = {
+                            customRefreshExpanded = true
+                            val currentSec = editorState.refreshIntervalSeconds
+                            val initialSec = if (currentSec > 0) currentSec else 3
+                            customSecondsInput = initialSec.toString()
+                            if (currentSec <= 0) {
+                                onRefreshIntervalSecondsChange(initialSec)
+                            }
+                        },
+                        label = { Text("Своё (сек)") },
+                        modifier = Modifier.testTag("settings_refresh_custom")
+                    )
+                }
+            }
+            if (customRefreshExpanded || isCustomRefresh) {
+                OutlinedTextField(
+                    value = customSecondsInput,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(4)
+                        customSecondsInput = digits
+                        val parsed = digits.toIntOrNull()
+                        if (parsed != null && parsed >= 1) {
+                            onRefreshIntervalSecondsChange(
+                                parsed.coerceAtMost(WidgetRefreshInterval.MAX_CUSTOM_SECONDS)
+                            )
+                        }
+                    },
+                    label = { Text("Интервал в секундах (1–${WidgetRefreshInterval.MAX_CUSTOM_SECONDS})") },
+                    suffix = { Text("сек") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = {
+                        Text(
+                            "Текущее значение: ${WidgetRefreshInterval.formatLabel(editorState.refreshIntervalSeconds)}"
+                        )
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_refresh_custom_input")
+                )
+            }
+            Text(
+                text = "Секундные интервалы работают при включённом экране. Для часов и живых виджетов задайте в JS window.onWidgetUpdate = fn.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         Surface(

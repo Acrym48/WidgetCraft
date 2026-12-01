@@ -12,6 +12,9 @@ interface WidgetDao {
     @Query("SELECT * FROM widgets ORDER BY updatedAtMillis DESC")
     fun observeAll(): Flow<List<WidgetEntity>>
 
+    @Query("SELECT * FROM widgets")
+    suspend fun getAllSync(): List<WidgetEntity>
+
     @Query("SELECT * FROM widgets WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): WidgetEntity?
 

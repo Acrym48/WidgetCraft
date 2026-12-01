@@ -8,6 +8,7 @@ object WidgetTemplates {
             description = "Минималистичный циферблат с метками часов, точным временем и датой. Нажатие меняет стиль.",
             category = "Время",
             sizePreset = WidgetSizePreset.TWO_BY_TWO,
+            refreshInterval = WidgetRefreshInterval.EVERY_MINUTE,
             htmlCode = """
 <div class="clock-card" id="clockCard">
   <div class="date-pill" id="dateText">Пн, 1 дек</div>
@@ -131,6 +132,7 @@ function updateClock() {
 }
 
 updateClock();
+window.onWidgetUpdate = updateClock;
 setInterval(updateClock, 1000);
             """.trimIndent()
         ),

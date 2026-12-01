@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.WidgetArchiveExporter
 import com.example.data.WidgetArchiveManifest
+import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetSizePreset
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -30,7 +31,8 @@ class WidgetArchiveExporterTest {
             jsCode = "console.log('tick');",
             sizePreset = WidgetSizePreset.TWO_BY_TWO,
             useMaterialTokens = true,
-            createdAtMillis = createdAt
+            createdAtMillis = createdAt,
+            refreshInterval = WidgetRefreshInterval.EVERY_MINUTE
         )
 
         val entries = linkedMapOf<String, String>()
@@ -60,6 +62,8 @@ class WidgetArchiveExporterTest {
         assertEquals("Минималистичные часы", manifest.description)
         assertEquals("2x2", manifest.sizePreset)
         assertTrue(manifest.useMaterialTokens)
+        assertEquals(1, manifest.refreshIntervalMinutes)
+        assertEquals(60, manifest.refreshIntervalSeconds)
         assertEquals(createdAt, manifest.createdAtMillis)
         assertEquals("2025-01-01T00:00:00Z", manifest.createdAtIso)
         assertEquals(listOf("index.html", "style.css", "script.js"), manifest.files)
@@ -97,7 +101,8 @@ class WidgetArchiveExporterTest {
             jsCode = "console.log(4);",
             sizePreset = WidgetSizePreset.TWO_BY_TWO,
             useMaterialTokens = false,
-            createdAtMillis = createdAt
+            createdAtMillis = createdAt,
+            refreshIntervalSeconds = 7
         )
 
         val imported = WidgetArchiveExporter.parseWcrBytes(bytes).getOrThrow()
@@ -108,6 +113,7 @@ class WidgetArchiveExporterTest {
         assertEquals("console.log(4);", imported.jsCode)
         assertEquals(WidgetSizePreset.TWO_BY_TWO, imported.sizePreset)
         assertFalse(imported.useMaterialTokens)
+        assertEquals(7, imported.refreshIntervalSeconds)
         assertEquals(createdAt, imported.createdAtMillis)
     }
 

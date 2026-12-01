@@ -37,12 +37,14 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                     val pendingResult = goAsync()
                     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                         try {
+                            val appContext = context.applicationContext
                             updateAppWidgetSuspend(
-                                context = context.applicationContext,
-                                appWidgetManager = AppWidgetManager.getInstance(context),
+                                context = appContext,
+                                appWidgetManager = AppWidgetManager.getInstance(appContext),
                                 appWidgetId = appWidgetId,
                                 forceRerender = true
                             )
+                            WidgetBackgroundUpdateScheduler.syncSchedule(appContext)
                         } finally {
                             pendingResult.finish()
                         }
@@ -72,7 +74,7 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                             }
                             if (widget != null) {
                                 val (cellW, cellH) = resolveCellBoundsDp(appContext, appWidgetManager, appWidgetId)
-                                HeadlessWidgetRuntimePool.dispatchTapAndRender(
+                                val renderRes = HeadlessWidgetRuntimePool.dispatchTapAndRender(
                                     context = appContext,
                                     appWidgetId = appWidgetId,
                                     widget = widget,
@@ -81,6 +83,9 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                                     minWidthDp = cellW,
                                     minHeightDp = cellH
                                 )
+                                if (renderRes.isSuccess) {
+                                    WidgetBindingStore.markRenderedNow(appContext, appWidgetId)
+                                }
                             }
                             updateAppWidgetSuspend(
                                 context = appContext,
@@ -90,6 +95,28 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                         } finally {
                             pendingResult.finish()
                         }
+                    }
+                }
+            }
+
+            ACTION_BACKGROUND_REFRESH,
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED -> {
+                val forceAll = intent.action == Intent.ACTION_TIME_CHANGED ||
+                    intent.action == Intent.ACTION_TIMEZONE_CHANGED ||
+                    intent.action == Intent.ACTION_BOOT_COMPLETED ||
+                    intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        WidgetBackgroundUpdateScheduler.refreshDueWidgets(
+                            context = context.applicationContext,
+                            forceAllActive = forceAll
+                        )
+                    } finally {
+                        pendingResult.finish()
                     }
                 }
             }
@@ -105,13 +132,16 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                val appContext = context.applicationContext
                 appWidgetIds.forEach { appWidgetId ->
                     updateAppWidgetSuspend(
-                        context = context.applicationContext,
+                        context = appContext,
                         appWidgetManager = appWidgetManager,
-                        appWidgetId = appWidgetId
+                        appWidgetId = appWidgetId,
+                        forceRerender = true
                     )
                 }
+                WidgetBackgroundUpdateScheduler.syncSchedule(appContext)
             } finally {
                 pendingResult.finish()
             }
@@ -147,6 +177,7 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 HeadlessWidgetRuntimePool.release(appWidgetIds)
+                WidgetBackgroundUpdateScheduler.syncSchedule(context.applicationContext)
             } finally {
                 pendingResult.finish()
             }
@@ -156,6 +187,7 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_PIN_SUCCESS = "com.example.widget.ACTION_PIN_SUCCESS"
         const val ACTION_WIDGET_TAP = "com.example.widget.ACTION_WIDGET_TAP"
+        const val ACTION_BACKGROUND_REFRESH = "com.example.widget.ACTION_BACKGROUND_REFRESH"
         const val EXTRA_LOCAL_WIDGET_ID = "extra_local_widget_id"
         const val EXTRA_EDIT_WIDGET_ID = "extra_edit_widget_id"
         const val EXTRA_TAP_NORM_X = "extra_tap_norm_x"
@@ -269,13 +301,17 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
 
             if (widget != null && (forceRerender || !instanceFile.exists())) {
                 val (cellW, cellH) = resolveCellBoundsDp(context, appWidgetManager, appWidgetId)
-                HeadlessWidgetRuntimePool.renderSnapshotForAppWidget(
+                val renderRes = HeadlessWidgetRuntimePool.renderSnapshotForAppWidget(
                     context = context,
                     appWidgetId = appWidgetId,
                     widget = widget,
                     minWidthDp = cellW,
-                    minHeightDp = cellH
+                    minHeightDp = cellH,
+                    forceTickOrReload = forceRerender
                 )
+                if (renderRes.isSuccess) {
+                    WidgetBindingStore.markRenderedNow(context, appWidgetId)
+                }
             }
 
             val views = RemoteViews(context.packageName, R.layout.widgetcraft_appwidget)

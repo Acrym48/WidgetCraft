@@ -11,6 +11,7 @@ import com.example.model.AiProviderConfig
 import com.example.model.ConsoleEntry
 import com.example.model.ConsoleLevel
 import com.example.model.WidgetProject
+import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetSizePreset
 import com.example.model.WidgetTemplate
 import kotlinx.coroutines.CancellationException
@@ -129,6 +130,7 @@ data class EditorDraftState(
     val sizePreset: WidgetSizePreset = WidgetSizePreset.TWO_BY_TWO,
     val favorite: Boolean = false,
     val useMaterialTokens: Boolean = true,
+    val refreshIntervalSeconds: Int = 0,
     val activeTab: StudioCodeTab = StudioCodeTab.HTML,
     val autoRun: Boolean = true,
     val runRevision: Int = 1,
@@ -202,6 +204,7 @@ class WidgetStudioViewModel(
             sizePreset = WidgetSizePreset.TWO_BY_TWO,
             favorite = false,
             useMaterialTokens = true,
+            refreshIntervalSeconds = 0,
             activeTab = StudioCodeTab.HTML,
             autoRun = true,
             runRevision = _editorState.value.runRevision + 1,
@@ -221,6 +224,7 @@ class WidgetStudioViewModel(
             sizePreset = widget.resolvedSizePreset(),
             favorite = widget.favorite,
             useMaterialTokens = widget.useMaterialTokens,
+            refreshIntervalSeconds = widget.resolvedRefreshIntervalSeconds(),
             activeTab = StudioCodeTab.HTML,
             autoRun = _editorState.value.autoRun,
             runRevision = _editorState.value.runRevision + 1,
@@ -241,6 +245,7 @@ class WidgetStudioViewModel(
             sizePreset = template.sizePreset,
             favorite = false,
             useMaterialTokens = true,
+            refreshIntervalSeconds = template.refreshInterval.seconds,
             activeTab = StudioCodeTab.HTML,
             autoRun = true,
             runRevision = _editorState.value.runRevision + 1,
@@ -262,7 +267,8 @@ class WidgetStudioViewModel(
                 jsCode = template.jsCode,
                 sizePreset = template.sizePreset,
                 favorite = false,
-                useMaterialTokens = true
+                useMaterialTokens = true,
+                refreshIntervalSeconds = template.refreshInterval.seconds
             )
             onResult(result)
         }
@@ -282,7 +288,8 @@ class WidgetStudioViewModel(
                 jsCode = widget.jsCode,
                 sizePreset = widget.resolvedSizePreset(),
                 favorite = false,
-                useMaterialTokens = widget.useMaterialTokens
+                useMaterialTokens = widget.useMaterialTokens,
+                refreshIntervalSeconds = widget.resolvedRefreshIntervalSeconds()
             )
             onResult(result)
         }
@@ -302,6 +309,7 @@ class WidgetStudioViewModel(
                 sizePreset = archive.sizePreset,
                 favorite = false,
                 useMaterialTokens = archive.useMaterialTokens,
+                refreshIntervalSeconds = archive.refreshIntervalSeconds,
                 createdAtMillis = archive.createdAtMillis
             )
             createRes.fold(
@@ -316,6 +324,8 @@ class WidgetStudioViewModel(
                         sizePreset = archive.sizePreset.rawValue,
                         favorite = false,
                         useMaterialTokens = archive.useMaterialTokens,
+                        refreshIntervalMinutes = archive.refreshIntervalSeconds / 60,
+                        refreshIntervalSeconds = archive.refreshIntervalSeconds,
                         createdAtMillis = archive.createdAtMillis,
                         updatedAtMillis = System.currentTimeMillis()
                     )
@@ -361,6 +371,11 @@ class WidgetStudioViewModel(
 
     fun updateSizePreset(preset: WidgetSizePreset) {
         _editorState.update { it.copy(sizePreset = preset, isDirty = true) }
+    }
+
+    fun updateRefreshIntervalSeconds(seconds: Int) {
+        val safe = seconds.coerceIn(0, WidgetRefreshInterval.MAX_CUSTOM_SECONDS)
+        _editorState.update { it.copy(refreshIntervalSeconds = safe, isDirty = true) }
     }
 
     fun updateUseMaterialTokens(enabled: Boolean) {
@@ -462,7 +477,8 @@ class WidgetStudioViewModel(
                     jsCode = current.jsCode,
                     sizePreset = current.sizePreset,
                     favorite = current.favorite,
-                    useMaterialTokens = current.useMaterialTokens
+                    useMaterialTokens = current.useMaterialTokens,
+                    refreshIntervalSeconds = current.refreshIntervalSeconds
                 )
                 createRes.fold(
                     onSuccess = { newId ->
@@ -494,7 +510,8 @@ class WidgetStudioViewModel(
                     jsCode = current.jsCode,
                     sizePreset = current.sizePreset,
                     favorite = current.favorite,
-                    useMaterialTokens = current.useMaterialTokens
+                    useMaterialTokens = current.useMaterialTokens,
+                    refreshIntervalSeconds = current.refreshIntervalSeconds
                 )
                 updateRes.fold(
                     onSuccess = {
