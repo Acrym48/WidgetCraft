@@ -1,0 +1,1490 @@
+package com.example.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.data.AiPreferencesRepository
+import com.example.data.AiWidgetService
+import com.example.data.ThemePreferences
+import com.example.data.WidgetArchiveExporter
+import com.example.data.WidgetRepository
+import com.example.data.local.AppDatabase
+import com.example.model.AiApiFormat
+import com.example.model.AiPreset
+import com.example.model.AiProviderConfig
+import com.example.model.WidgetProject
+import com.example.model.WidgetSizePreset
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MaterialYouPalette
+import com.example.ui.theme.ThemeMode
+import com.example.ui.viewmodel.AiTestUiState
+import com.example.ui.viewmodel.WidgetStudioViewModel
+import com.example.ui.webview.HtmlWidgetDocumentBuilder
+import com.example.ui.webview.WidgetAspectStage
+import com.example.widget.HeadlessWidgetRuntimePool
+import com.example.widget.HtmlWidgetSnapshotRenderer
+import com.example.widget.PinWidgetResult
+import com.example.widget.WidgetBindingStore
+import com.example.widget.WidgetCraftAppWidgetProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class AppDestination(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    WIDGETS("Виджеты", Icons.Rounded.Widgets, Icons.Outlined.Widgets),
+    STUDIO("Студия", Icons.Rounded.Code, Icons.Outlined.Code),
+    TEMPLATES("Шаблоны", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome)
+}
+
+private data class FullscreenWidgetData(
+    val title: String,
+    val htmlCode: String,
+    val cssCode: String,
+    val jsCode: String,
+    val sizePreset: WidgetSizePreset,
+    val useMaterialTokens: Boolean,
+    val project: WidgetProject? = null
+)
+
+private data class PendingArchiveExport(
+    val title: String,
+    val description: String,
+    val htmlCode: String,
+    val cssCode: String,
+    val jsCode: String,
+    val sizePreset: WidgetSizePreset,
+    val useMaterialTokens: Boolean,
+    val createdAtMillis: Long
+)
+
+@Composable
+fun WidgetCraftRoot(
+    themePrefs: ThemePreferences,
+    editWidgetIdRequest: Long? = null,
+    onConsumeEditWidgetRequest: () -> Unit = {},
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onPaletteChange: (MaterialYouPalette) -> Unit
+) {
+    val viewModel: WidgetStudioViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val db = AppDatabase.getInstance(app)
+                WidgetStudioViewModel(
+                    repository = WidgetRepository(db.widgetDao()),
+                    aiPreferencesRepository = AiPreferencesRepository(app),
+                    aiWidgetService = AiWidgetService()
+                )
+            }
+        }
+    )
+
+    WidgetCraftMainShell(
+        viewModel = viewModel,
+        themePrefs = themePrefs,
+        editWidgetIdRequest = editWidgetIdRequest,
+        onConsumeEditWidgetRequest = onConsumeEditWidgetRequest,
+        onThemeModeChange = onThemeModeChange,
+        onPaletteChange = onPaletteChange
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun WidgetCraftMainShell(
+    viewModel: WidgetStudioViewModel,
+    themePrefs: ThemePreferences,
+    editWidgetIdRequest: Long?,
+    onConsumeEditWidgetRequest: () -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onPaletteChange: (MaterialYouPalette) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val colorScheme = MaterialTheme.colorScheme
+
+    val widgetsState by viewModel.widgetsState.collectAsStateWithLifecycle()
+    val editorState by viewModel.editorState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val activeFilter by viewModel.activeFilter.collectAsStateWithLifecycle()
+    val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
+    val aiGenerationState by viewModel.aiGenerationState.collectAsStateWithLifecycle()
+    val aiTestState by viewModel.aiTestState.collectAsStateWithLifecycle()
+
+    var currentDestination by remember { mutableStateOf(AppDestination.WIDGETS) }
+    var showThemeSheet by remember { mutableStateOf(false) }
+    var showAiSettingsSheet by remember { mutableStateOf(false) }
+    var showGplDialog by remember { mutableStateOf(false) }
+    var showLauncherHelpDialog by remember { mutableStateOf<String?>(null) }
+    var fullscreenWidget by remember { mutableStateOf<FullscreenWidgetData?>(null) }
+    var pendingArchiveExport by remember { mutableStateOf<PendingArchiveExport?>(null) }
+    var fabMenuExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(editWidgetIdRequest) {
+        if (editWidgetIdRequest != null && editWidgetIdRequest > 0L) {
+            val found = viewModel.getWidgetById(editWidgetIdRequest)
+            if (found != null) {
+                viewModel.openWidgetInStudio(found)
+                currentDestination = AppDestination.STUDIO
+            }
+            onConsumeEditWidgetRequest()
+        }
+    }
+
+    val importDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val parsed = withContext(Dispatchers.IO) {
+                    val fallbackTitle = resolveArchiveTitleFallback(context, uri)
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        WidgetArchiveExporter.readWcrZip(stream, fallbackTitle)
+                    } ?: Result.failure(IllegalStateException("Не удалось открыть файл"))
+                }
+                parsed.fold(
+                    onSuccess = { archive ->
+                        viewModel.importWidgetFromArchive(archive) { saveResult ->
+                            scope.launch {
+                                saveResult.fold(
+                                    onSuccess = { saved ->
+                                        currentDestination = AppDestination.STUDIO
+                                        snackbarHostState.showSnackbar("Виджет «${saved.title}» импортирован")
+                                    },
+                                    onFailure = { err ->
+                                        snackbarHostState.showSnackbar(
+                                            "Ошибка сохранения: ${err.localizedMessage ?: "неизвестная ошибка"}"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        snackbarHostState.showSnackbar(
+                            "Не удалось импортировать .wcr: ${err.localizedMessage ?: "неверный формат"}"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    val exportDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val pending = pendingArchiveExport
+        pendingArchiveExport = null
+        if (uri != null && pending != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    WidgetArchiveExporter.writeWcrZip(
+                        outputStream = stream,
+                        title = pending.title,
+                        description = pending.description,
+                        htmlCode = pending.htmlCode,
+                        cssCode = pending.cssCode,
+                        jsCode = pending.jsCode,
+                        sizePreset = pending.sizePreset,
+                        useMaterialTokens = pending.useMaterialTokens,
+                        createdAtMillis = pending.createdAtMillis
+                    )
+                } ?: error("Не удалось открыть файл для записи")
+            }.onSuccess {
+                scope.launch { snackbarHostState.showSnackbar("Архив виджета (.wcr) сохранён") }
+            }.onFailure { err ->
+                scope.launch { snackbarHostState.showSnackbar("Ошибка экспорта: ${err.localizedMessage}") }
+            }
+        }
+    }
+
+    fun launchExportWcr(
+        title: String,
+        description: String,
+        htmlCode: String,
+        cssCode: String,
+        jsCode: String,
+        sizePreset: WidgetSizePreset,
+        useMaterialTokens: Boolean,
+        createdAtMillis: Long
+    ) {
+        val resolvedCreatedAt = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        pendingArchiveExport = PendingArchiveExport(
+            title = title,
+            description = description,
+            htmlCode = htmlCode,
+            cssCode = cssCode,
+            jsCode = jsCode,
+            sizePreset = sizePreset,
+            useMaterialTokens = useMaterialTokens,
+            createdAtMillis = resolvedCreatedAt
+        )
+        val safeName = title.lowercase().replace(Regex("[^a-zа-я0-9]+"), "_").trim('_').ifBlank { "widget" }
+        exportDocumentLauncher.launch("$safeName.wcr")
+    }
+
+    fun launchShare(
+        title: String,
+        description: String,
+        htmlCode: String,
+        cssCode: String,
+        jsCode: String,
+        sizePreset: WidgetSizePreset,
+        useMaterialTokens: Boolean,
+        createdAtMillis: Long
+    ) {
+        val manifestJson = WidgetArchiveExporter.buildManifestJson(
+            title = title,
+            description = description,
+            sizePreset = sizePreset,
+            useMaterialTokens = useMaterialTokens,
+            createdAtMillis = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+        val shareText = buildString {
+            appendLine("=== manifest.json ===")
+            appendLine(manifestJson)
+            appendLine()
+            appendLine("=== index.html ===")
+            appendLine(htmlCode)
+            appendLine()
+            appendLine("=== style.css ===")
+            appendLine(cssCode)
+            appendLine()
+            appendLine("=== script.js ===")
+            appendLine(jsCode)
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "$title — WidgetCraft")
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        context.startActivity(Intent.createChooser(intent, "Поделиться кодом виджета"))
+    }
+
+    fun pinSavedWidgetToHome(
+        widgetId: Long,
+        title: String,
+        htmlCode: String,
+        cssCode: String,
+        jsCode: String,
+        sizePreset: WidgetSizePreset,
+        useMaterialTokens: Boolean
+    ) {
+        scope.launch {
+            val renderResult = HtmlWidgetSnapshotRenderer.renderAndSaveSnapshot(
+                context = context,
+                localWidgetId = widgetId,
+                htmlCode = htmlCode,
+                cssCode = cssCode,
+                jsCode = jsCode,
+                sizePreset = sizePreset,
+                useMaterialTokens = useMaterialTokens,
+                colorScheme = colorScheme
+            )
+            if (renderResult.isFailure) {
+                snackbarHostState.showSnackbar("Не удалось подготовить виджет к закреплению")
+                return@launch
+            }
+            HeadlessWidgetRuntimePool.invalidateForLocalWidget(context, widgetId)
+            WidgetCraftAppWidgetProvider.updateAllForLocalWidget(context, widgetId, forceRerender = true)
+
+            when (val res = HtmlWidgetSnapshotRenderer.requestPinToHomeScreen(context, widgetId, sizePreset)) {
+                PinWidgetResult.PinnedRequested -> {
+                    snackbarHostState.showSnackbar("Подтвердите добавление «$title» на главный экран")
+                }
+                PinWidgetResult.UnsupportedLauncher -> {
+                    showLauncherHelpDialog = title
+                }
+                is PinWidgetResult.Failed -> {
+                    snackbarHostState.showSnackbar(res.message)
+                }
+            }
+        }
+    }
+
+    if (currentDestination != AppDestination.WIDGETS) {
+        BackHandler {
+            currentDestination = AppDestination.WIDGETS
+        }
+    }
+
+    if (showThemeSheet) {
+        MaterialThemeCustomizerSheet(
+            themePrefs = themePrefs,
+            onThemeModeChange = onThemeModeChange,
+            onPaletteChange = onPaletteChange,
+            onDismiss = { showThemeSheet = false }
+        )
+    }
+
+    if (showAiSettingsSheet) {
+        AiSettingsBottomSheet(
+            currentConfig = aiConfig,
+            testState = aiTestState,
+            onTestConnection = viewModel::testAiConnection,
+            onSaveConfig = { updated ->
+                viewModel.saveAiConfig(updated) {
+                    showAiSettingsSheet = false
+                    scope.launch { snackbarHostState.showSnackbar("Настройки ИИ сохранены") }
+                }
+            },
+            onDismiss = {
+                viewModel.resetAiStates()
+                showAiSettingsSheet = false
+            }
+        )
+    }
+
+    if (showGplDialog) {
+        GplV3LicenseDialog(onDismiss = { showGplDialog = false })
+    }
+
+    if (showLauncherHelpDialog != null) {
+        val widgetTitle = showLauncherHelpDialog!!
+        AlertDialog(
+            onDismissRequest = { showLauncherHelpDialog = null },
+            icon = { Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null) },
+            title = { Text("Добавление вручную") },
+            text = {
+                Text(
+                    "Ваш лаунчер не поддерживает автоматический запрос закрепления. Зажмите пустое место на главном экране → «Виджеты» → «WidgetCraft» и выберите «$widgetTitle»."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showLauncherHelpDialog = null }) {
+                    Text("Понятно")
+                }
+            }
+        )
+    }
+
+    if (fullscreenWidget != null) {
+        val preview = fullscreenWidget!!
+        FullscreenWidgetPreviewDialog(
+            data = preview,
+            onEditInStudio = preview.project?.let { project ->
+                {
+                    fullscreenWidget = null
+                    viewModel.openWidgetInStudio(project)
+                    currentDestination = AppDestination.STUDIO
+                }
+            },
+            onDismiss = { fullscreenWidget = null }
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 700.dp
+        val isImeVisible = WindowInsets.isImeVisible
+
+        LaunchedEffect(currentDestination, isImeVisible) {
+            if (currentDestination != AppDestination.WIDGETS || isImeVisible) {
+                fabMenuExpanded = false
+            }
+        }
+
+        BackHandler(enabled = fabMenuExpanded && currentDestination == AppDestination.WIDGETS) {
+            fabMenuExpanded = false
+        }
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Text(
+                            text = "WidgetCraft",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { showThemeSheet = true },
+                            modifier = Modifier.testTag("theme_customizer_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = "Настроить палитру Material You"
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showAiSettingsSheet = true },
+                            modifier = Modifier.testTag("topbar_ai_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SmartToy,
+                                contentDescription = "Настройки ИИ"
+                            )
+                        }
+                        IconButton(
+                            onClick = { showGplDialog = true },
+                            modifier = Modifier.testTag("topbar_gpl_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = "О программе и лицензия GPLv3"
+                            )
+                        }
+                    }
+                )
+            },
+            floatingActionButton = {
+                if (currentDestination == AppDestination.WIDGETS && !isImeVisible) {
+                    val fabRotation by animateFloatAsState(
+                        targetValue = if (fabMenuExpanded) 45f else 0f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "fab_rotation"
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AnimatedVisibility(
+                            visible = fabMenuExpanded,
+                            enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)) + scaleIn(
+                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                initialScale = 0.88f
+                            ),
+                            exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) + scaleOut(
+                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                targetScale = 0.88f
+                            )
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ExtendedFloatingActionButton(
+                                    onClick = {
+                                        fabMenuExpanded = false
+                                        importDocumentLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FileOpen,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    text = { Text("Импорт из .wcr") },
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.testTag("fab_import_wcr")
+                                )
+                                ExtendedFloatingActionButton(
+                                    onClick = {
+                                        fabMenuExpanded = false
+                                        viewModel.startNewWidget()
+                                        currentDestination = AppDestination.STUDIO
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Code,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    text = { Text("Создать виджет") },
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.testTag("fab_create_blank_widget")
+                                )
+                            }
+                        }
+
+                        FloatingActionButton(
+                            onClick = { fabMenuExpanded = !fabMenuExpanded },
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.testTag("fab_new_widget")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = if (fabMenuExpanded) {
+                                    "Закрыть меню"
+                                } else {
+                                    "Создать или импортировать виджет"
+                                },
+                                modifier = Modifier.graphicsLayer { rotationZ = fabRotation }
+                            )
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                if (!useRail && !isImeVisible) {
+                    NavigationBar(
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        AppDestination.entries.forEach { dest ->
+                            val selected = currentDestination == dest
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentDestination = dest },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label) },
+                                modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
+            ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail) {
+                    NavigationRail(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                    ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        AppDestination.entries.forEach { dest ->
+                            val selected = currentDestination == dest
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentDestination = dest },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label) },
+                                modifier = Modifier.testTag("rail_${dest.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    when (currentDestination) {
+                        AppDestination.WIDGETS -> {
+                            WidgetsScreen(
+                                widgetsState = widgetsState,
+                                searchQuery = searchQuery,
+                                activeFilter = activeFilter,
+                                onSearchChange = viewModel::setSearchQuery,
+                                onFilterChange = viewModel::setDashboardFilter,
+                                onCreateNew = {
+                                    viewModel.startNewWidget()
+                                    currentDestination = AppDestination.STUDIO
+                                },
+                                onOpenTemplates = {
+                                    currentDestination = AppDestination.TEMPLATES
+                                },
+                                onOpenInStudio = { widget ->
+                                    viewModel.openWidgetInStudio(widget)
+                                    currentDestination = AppDestination.STUDIO
+                                },
+                                onFullscreenPreview = { widget ->
+                                    fullscreenWidget = FullscreenWidgetData(
+                                        title = widget.title,
+                                        htmlCode = widget.htmlCode,
+                                        cssCode = widget.cssCode,
+                                        jsCode = widget.jsCode,
+                                        sizePreset = widget.resolvedSizePreset(),
+                                        useMaterialTokens = widget.useMaterialTokens,
+                                        project = widget
+                                    )
+                                },
+                                onToggleFavorite = { widget ->
+                                    viewModel.toggleFavorite(widget) { err ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Ошибка: ${err.localizedMessage}")
+                                        }
+                                    }
+                                },
+                                onDuplicate = { widget ->
+                                    viewModel.duplicateWidget(widget) { res ->
+                                        scope.launch {
+                                            res.onSuccess {
+                                                snackbarHostState.showSnackbar("Копия виджета создана")
+                                            }.onFailure { err ->
+                                                snackbarHostState.showSnackbar("Ошибка: ${err.localizedMessage}")
+                                            }
+                                        }
+                                    }
+                                },
+                                onExportWcr = { widget ->
+                                    launchExportWcr(
+                                        title = widget.title,
+                                        description = widget.description,
+                                        htmlCode = widget.htmlCode,
+                                        cssCode = widget.cssCode,
+                                        jsCode = widget.jsCode,
+                                        sizePreset = widget.resolvedSizePreset(),
+                                        useMaterialTokens = widget.useMaterialTokens,
+                                        createdAtMillis = widget.createdAtMillis
+                                    )
+                                },
+                                onPinToHomeScreen = { widget ->
+                                    pinSavedWidgetToHome(
+                                        widgetId = widget.id,
+                                        title = widget.title,
+                                        htmlCode = widget.htmlCode,
+                                        cssCode = widget.cssCode,
+                                        jsCode = widget.jsCode,
+                                        sizePreset = widget.resolvedSizePreset(),
+                                        useMaterialTokens = widget.useMaterialTokens
+                                    )
+                                },
+                                onDelete = { widget ->
+                                    viewModel.deleteWidget(widget.id) { res ->
+                                        scope.launch {
+                                            res.onSuccess {
+                                                snackbarHostState.showSnackbar("Виджет удалён")
+                                            }.onFailure { err ->
+                                                snackbarHostState.showSnackbar("Ошибка удаления: ${err.localizedMessage}")
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        AppDestination.STUDIO -> {
+                            StudioScreen(
+                                editorState = editorState,
+                                aiConfig = aiConfig,
+                                aiGenerationState = aiGenerationState,
+                                onTitleChange = viewModel::updateTitle,
+                                onDescriptionChange = viewModel::updateDescription,
+                                onHtmlChange = viewModel::updateHtmlCode,
+                                onCssChange = viewModel::updateCssCode,
+                                onJsChange = viewModel::updateJsCode,
+                                onSizePresetChange = viewModel::updateSizePreset,
+                                onMaterialTokensChange = viewModel::updateUseMaterialTokens,
+                                onFavoriteChange = viewModel::updateEditorFavorite,
+                                onTabSelected = viewModel::selectCodeTab,
+                                onToggleAutoRun = viewModel::toggleAutoRun,
+                                onManualRun = viewModel::triggerManualRun,
+                                onConsoleMessage = viewModel::appendConsoleLog,
+                                onClearConsole = viewModel::clearConsole,
+                                onInsertSnippet = viewModel::appendSnippetToActiveTab,
+                                onSave = {
+                                    viewModel.saveCurrentWidgetWithId { res ->
+                                        scope.launch {
+                                            res.onSuccess { savedId ->
+                                                if (WidgetBindingStore.hasBindingsForWidget(context, savedId)) {
+                                                    HeadlessWidgetRuntimePool.invalidateForLocalWidget(context, savedId)
+                                                    HtmlWidgetSnapshotRenderer.renderAndSaveSnapshot(
+                                                        context = context,
+                                                        localWidgetId = savedId,
+                                                        htmlCode = editorState.htmlCode,
+                                                        cssCode = editorState.cssCode,
+                                                        jsCode = editorState.jsCode,
+                                                        sizePreset = editorState.sizePreset,
+                                                        useMaterialTokens = editorState.useMaterialTokens,
+                                                        colorScheme = colorScheme
+                                                    )
+                                                    WidgetCraftAppWidgetProvider.updateAllForLocalWidget(
+                                                        context = context,
+                                                        localWidgetId = savedId,
+                                                        forceRerender = true
+                                                    )
+                                                }
+                                                snackbarHostState.showSnackbar("Виджет сохранён на устройстве")
+                                            }.onFailure { err ->
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка сохранения")
+                                            }
+                                        }
+                                    }
+                                },
+                                onExportWcr = {
+                                    launchExportWcr(
+                                        title = editorState.title,
+                                        description = editorState.description,
+                                        htmlCode = editorState.htmlCode,
+                                        cssCode = editorState.cssCode,
+                                        jsCode = editorState.jsCode,
+                                        sizePreset = editorState.sizePreset,
+                                        useMaterialTokens = editorState.useMaterialTokens,
+                                        createdAtMillis = editorState.createdAtMillis
+                                    )
+                                },
+                                onShareCode = {
+                                    launchShare(
+                                        title = editorState.title,
+                                        description = editorState.description,
+                                        htmlCode = editorState.htmlCode,
+                                        cssCode = editorState.cssCode,
+                                        jsCode = editorState.jsCode,
+                                        sizePreset = editorState.sizePreset,
+                                        useMaterialTokens = editorState.useMaterialTokens,
+                                        createdAtMillis = editorState.createdAtMillis
+                                    )
+                                },
+                                onPinToHomeScreen = {
+                                    val needsSave = editorState.editingWidgetId == null || editorState.isDirty
+                                    if (needsSave) {
+                                        viewModel.saveCurrentWidgetWithId { res ->
+                                            res.onSuccess { savedId ->
+                                                pinSavedWidgetToHome(
+                                                    widgetId = savedId,
+                                                    title = editorState.title,
+                                                    htmlCode = editorState.htmlCode,
+                                                    cssCode = editorState.cssCode,
+                                                    jsCode = editorState.jsCode,
+                                                    sizePreset = editorState.sizePreset,
+                                                    useMaterialTokens = editorState.useMaterialTokens
+                                                )
+                                            }.onFailure { err ->
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Сначала заполните название")
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        val existingId = editorState.editingWidgetId ?: return@StudioScreen
+                                        pinSavedWidgetToHome(
+                                            widgetId = existingId,
+                                            title = editorState.title,
+                                            htmlCode = editorState.htmlCode,
+                                            cssCode = editorState.cssCode,
+                                            jsCode = editorState.jsCode,
+                                            sizePreset = editorState.sizePreset,
+                                            useMaterialTokens = editorState.useMaterialTokens
+                                        )
+                                    }
+                                },
+                                onFullscreenPreview = {
+                                    fullscreenWidget = FullscreenWidgetData(
+                                        title = editorState.title,
+                                        htmlCode = editorState.htmlCode,
+                                        cssCode = editorState.cssCode,
+                                        jsCode = editorState.jsCode,
+                                        sizePreset = editorState.sizePreset,
+                                        useMaterialTokens = editorState.useMaterialTokens
+                                    )
+                                },
+                                onTokenCopiedFeedback = { token ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Токен $token скопирован")
+                                    }
+                                },
+                                onGenerateWithAi = { prompt, modifyExisting, onSuccess ->
+                                    viewModel.generateWidgetWithAi(prompt, modifyExisting) { title ->
+                                        onSuccess()
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("ИИ обновил виджет «$title»")
+                                        }
+                                    }
+                                },
+                                onOpenAiSettings = {
+                                    showAiSettingsSheet = true
+                                },
+                                onResetAiState = viewModel::resetAiStates
+                            )
+                        }
+
+                        AppDestination.TEMPLATES -> {
+                            TemplatesScreen(
+                                onOpenTemplateInStudio = { template ->
+                                    viewModel.openTemplateInStudio(template)
+                                    currentDestination = AppDestination.STUDIO
+                                },
+                                onCloneTemplateToCloud = { template ->
+                                    viewModel.cloneTemplateLocally(template) { res ->
+                                        scope.launch {
+                                            res.onSuccess {
+                                                snackbarHostState.showSnackbar("Шаблон «${template.title}» добавлен в виджеты")
+                                            }.onFailure { err ->
+                                                snackbarHostState.showSnackbar("Ошибка: ${err.localizedMessage}")
+                                            }
+                                        }
+                                    }
+                                },
+                                onPinTemplateToHomeScreen = { template ->
+                                    viewModel.cloneTemplateLocally(template) { res ->
+                                        res.onSuccess { newId ->
+                                            pinSavedWidgetToHome(
+                                                widgetId = newId,
+                                                title = template.title,
+                                                htmlCode = template.htmlCode,
+                                                cssCode = template.cssCode,
+                                                jsCode = template.jsCode,
+                                                sizePreset = template.sizePreset,
+                                                useMaterialTokens = true
+                                            )
+                                        }.onFailure { err ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Ошибка: ${err.localizedMessage}")
+                                            }
+                                        }
+                                    }
+                                },
+                                onFullscreenTemplate = { template ->
+                                    fullscreenWidget = FullscreenWidgetData(
+                                        title = template.title,
+                                        htmlCode = template.htmlCode,
+                                        cssCode = template.cssCode,
+                                        jsCode = template.jsCode,
+                                        sizePreset = template.sizePreset,
+                                        useMaterialTokens = true
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = fabMenuExpanded && currentDestination == AppDestination.WIDGETS && !isImeVisible,
+                enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)),
+                exit = fadeOut(spring(stiffness = Spring.StiffnessMedium))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.24f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { fabMenuExpanded = false }
+                        )
+                )
+            }
+            }
+        }
+    }
+}
+
+private fun resolveArchiveTitleFallback(context: Context, uri: Uri): String {
+    val displayName = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull() ?: uri.lastPathSegment
+    return displayName
+        ?.substringAfterLast('/')
+        ?.replace(Regex("\\.(wcr|zip)$", RegexOption.IGNORE_CASE), "")
+        ?.trim()
+        .orEmpty()
+        .ifBlank { "Импортированный виджет" }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AiSettingsBottomSheet(
+    currentConfig: AiProviderConfig,
+    testState: AiTestUiState,
+    onTestConnection: (AiProviderConfig) -> Unit,
+    onSaveConfig: (AiProviderConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedPreset by remember(currentConfig) { mutableStateOf(currentConfig.preset) }
+    var selectedFormat by remember(currentConfig) { mutableStateOf(currentConfig.apiFormat) }
+    var baseUrl by remember(currentConfig) { mutableStateOf(currentConfig.baseUrl) }
+    var model by remember(currentConfig) { mutableStateOf(currentConfig.model) }
+    var apiKey by remember(currentConfig) { mutableStateOf(currentConfig.apiKey) }
+    var showApiKey by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Подключение любой ИИ", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Выберите пресет или задайте любой OpenAI-совместимый URL, Gemini или Claude",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                }
+            }
+
+            Text("Быстрый пресет", style = MaterialTheme.typography.titleSmall)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(AiPreset.entries) { preset ->
+                    FilterChip(
+                        selected = selectedPreset == preset,
+                        onClick = {
+                            selectedPreset = preset
+                            selectedFormat = preset.apiFormat
+                            baseUrl = preset.defaultBaseUrl
+                            model = preset.defaultModel
+                        },
+                        label = { Text(preset.displayName) },
+                        modifier = Modifier.testTag("ai_preset_${preset.name.lowercase()}")
+                    )
+                }
+            }
+
+            Text("Протокол API", style = MaterialTheme.typography.titleSmall)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val formats = AiApiFormat.entries
+                formats.forEachIndexed { idx, format ->
+                    SegmentedButton(
+                        selected = selectedFormat == format,
+                        onClick = { selectedFormat = format },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = formats.size)
+                    ) {
+                        Text(
+                            text = when (format) {
+                                AiApiFormat.OPENAI_COMPATIBLE -> "OpenAI API"
+                                AiApiFormat.GEMINI -> "Gemini"
+                                AiApiFormat.ANTHROPIC -> "Claude"
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it },
+                label = { Text("Base URL") },
+                placeholder = { Text("https://api.openai.com/v1") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_base_url_input")
+            )
+
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it },
+                label = { Text("Модель") },
+                placeholder = { Text("gpt-4o-mini / qwen2.5-coder / gemini-2.5-flash") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_model_input")
+            )
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = {
+                    Text(if (selectedPreset.requiresApiKey) "API-ключ" else "API-ключ (необязательно)")
+                },
+                placeholder = { Text("sk-... или ключ провайдера") },
+                singleLine = true,
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                        Icon(
+                            imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showApiKey) "Скрыть ключ" else "Показать ключ"
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_key_input")
+            )
+
+            when (testState) {
+                is AiTestUiState.Success -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.CheckCircleOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = testState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
+                is AiTestUiState.Error -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = testState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                else -> Unit
+            }
+
+            val draftConfig = AiProviderConfig(
+                preset = selectedPreset,
+                apiFormat = selectedFormat,
+                baseUrl = baseUrl,
+                model = model,
+                apiKey = apiKey
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { onTestConnection(draftConfig) },
+                    enabled = testState !is AiTestUiState.Testing,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (testState is AiTestUiState.Testing) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Проверить")
+                    }
+                }
+                Button(
+                    onClick = { onSaveConfig(draftConfig) },
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_settings_save_button")
+                ) {
+                    Text("Сохранить")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GplV3LicenseDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val licenseText = remember(context) {
+        runCatching {
+            context.resources.openRawResource(R.raw.license_gplv3).bufferedReader().use { it.readText() }
+        }.getOrElse {
+            "GNU General Public License v3.0 (GPLv3)"
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 4.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Gavel,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Column {
+                            Text("WidgetCraft · GPLv3", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "Свободное ПО с открытым кодом",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Лицензия GNU General Public License v3.0",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = "Вы можете свободно запускать, изучать, изменять и распространять программу и её модификации под той же лицензией GPLv3. Поставляется «как есть» (AS IS), без гарантий.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    Text(
+                        text = licenseText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp)
+                    )
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Понятно")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MaterialThemeCustomizerSheet(
+    themePrefs: ThemePreferences,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onPaletteChange: (MaterialYouPalette) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Оформление Material You", style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                }
+            }
+
+            Text("Режим темы", style = MaterialTheme.typography.titleSmall)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val modes = ThemeMode.entries
+                modes.forEachIndexed { idx, mode ->
+                    SegmentedButton(
+                        selected = themePrefs.themeMode == mode,
+                        onClick = { onThemeModeChange(mode) },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size)
+                    ) {
+                        Text(mode.displayName)
+                    }
+                }
+            }
+
+            Text("Палитра акцентов", style = MaterialTheme.typography.titleSmall)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(MaterialYouPalette.entries) { palette ->
+                    val swatchColor = when (palette) {
+                        MaterialYouPalette.DYNAMIC -> MaterialTheme.colorScheme.primary
+                        MaterialYouPalette.SAGE_TEAL -> Color(0xFF006A60)
+                        MaterialYouPalette.TERRACOTTA -> Color(0xFF9C4227)
+                        MaterialYouPalette.OCEAN_INDIGO -> Color(0xFF2B5EA7)
+                        MaterialYouPalette.PLUM_BERRY -> Color(0xFF7B4888)
+                    }
+                    FilterChip(
+                        selected = themePrefs.palette == palette,
+                        onClick = { onPaletteChange(palette) },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                            )
+                        },
+                        label = { Text(palette.displayName) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullscreenWidgetPreviewDialog(
+    data: FullscreenWidgetData,
+    onEditInStudio: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val htmlDoc = remember(data, colorScheme) {
+        HtmlWidgetDocumentBuilder.buildPreviewDocument(
+            htmlCode = data.htmlCode,
+            cssCode = data.cssCode,
+            jsCode = data.jsCode,
+            useMaterialTokens = data.useMaterialTokens,
+            colorScheme = colorScheme
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = data.title.ifBlank { "Предпросмотр виджета" },
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = "Интерактивный режим · ${data.sizePreset.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onEditInStudio != null) {
+                            FilledTonalButton(
+                                onClick = onEditInStudio,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.padding(end = 6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("В студию")
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть предпросмотр")
+                        }
+                    }
+                }
+
+                WidgetAspectStage(
+                    htmlDocument = htmlDoc,
+                    runRevision = 1,
+                    sizePreset = data.sizePreset,
+                    cornerRadius = 28.dp,
+                    interactive = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(8.dp)
+                )
+            }
+        }
+    }
+}

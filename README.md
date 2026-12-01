@@ -1,11 +1,111 @@
-<div align="center">
+# WidgetCraft
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**WidgetCraft** — Android-приложение с интерфейсом Material You для создания, редактирования, предпросмотра и добавления на главный экран интерактивных виджетов на **HTML, CSS и JavaScript**.
 
-  <h1>Built with AI Studio</h2>
+Приложение полностью работает локально на устройстве (без аккаунтов и облачных привязок) и поддерживает подключение **любого ИИ-провайдера** (OpenAI-совместимые API, Ollama, LM Studio, OpenRouter, Gemini, Anthropic Claude).
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+---
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Возможности
 
-</div>
+- **Студия кода (HTML / CSS / JS)**
+  - Живой предпросмотр в `WebView` с автозапуском или ручным обновлением.
+  - Встроенная консоль логов и ошибок JS.
+  - Быстрые сниппеты и справочник системных CSS-токенов Material You (`--md-primary`, `--md-primary-container`, `--md-surface`, и др.).
+  - Экспорт и импорт виджетов в архиве `.wcr` (ZIP с файлами `index.html`, `style.css`, `script.js` и `manifest.json`) и отправка кода.
+- **Интерактивные виджеты на главном экране**
+  - Поддержка размеров `1×1`, `2×2`, `4×2`, `4×4` и свободного размера.
+  - Нажатия на виджет на рабочем столе передаются прямо в содержимое виджета (кнопки, счётчики, трекеры, калькулятор).
+  - Удержание виджета → системная кнопка редактирования открывает смену виджета или переход к его коду в студии.
+- **Встроенные шаблоны**
+  - *Material Часы* (`2×2`), *Трекер воды* (`2×2`), *Фокус-таймер* (`2×2`), *Дыхание 4-4-4* (`2×2`), *Счётчик* (`1×1`), *Привычки дня* (`4×2`), *Список дел* (`4×2`), *Калькулятор* (`4×4`).
+- **Универсальный ИИ-ассистент**
+  - Генерация новых виджетов и доработка существующего кода по текстовому запросу.
+  - Работает с локальными моделями (например, Ollama) и облачными API через настраиваемый Base URL, модель и ключ.
+- **Темы оформления**
+  - Динамическая палитра Material You (Android 12+) и встроенные цветовые акценты, светлая/тёмная/системная тема.
+
+---
+
+## Стек технологий
+
+- **Язык:** Kotlin
+- **UI:** Jetpack Compose, Material Design 3
+- **Локальное хранение:** Room, DataStore Preferences
+- **Сеть и JSON:** OkHttp, Moshi
+- **Движок виджетов:** Android `WebView` + `AppWidgetProvider` (`RemoteViews`)
+- **Сборка:** Gradle `9.3.1` (Kotlin DSL), AGP `9.1.1`, `compileSdk 36`, `minSdk 24`, `targetSdk 36`, JDK 21
+
+---
+
+## Локальная сборка
+
+### Требования
+
+- **JDK 21** (например, Eclipse Temurin 21)
+- **Android SDK** (API 36, Build-Tools)
+- **Gradle 9.3.1** (см. `gradle/wrapper/gradle-wrapper.properties`)
+
+### 1. Подготовка `debug.keystore`
+
+Если файла `debug.keystore` нет в корне репозитория, декодируйте его из `debug.keystore.base64`:
+
+```bash
+base64 -d debug.keystore.base64 > debug.keystore
+```
+
+### 2. Сборка Debug APK и запуск тестов
+
+```bash
+gradle :app:testDebugUnitTest
+gradle :app:assembleDebug
+```
+
+Готовый APK появится по пути:
+`app/build/outputs/apk/debug/app-debug.apk`
+
+### 3. Сборка Release APK
+
+Для подписанной release-сборки задайте переменные окружения:
+
+```bash
+export KEYSTORE_PATH=/path/to/my-upload-key.jks
+export STORE_PASSWORD=your_store_password
+export KEY_PASSWORD=your_key_password
+
+gradle :app:assembleRelease
+```
+
+Создать новый ключ подписи с псевдонимом `upload` (именно этот `keyAlias` используется в `app/build.gradle.kts`) можно командой:
+
+```bash
+keytool -genkeypair -v \
+  -keystore my-upload-key.jks \
+  -alias upload \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+
+---
+
+## GitHub Actions CI/CD
+
+В репозитории настроен workflow [`.github/workflows/android.yml`](.github/workflows/android.yml), который запускается при `push`, `pull_request` и вручную (`workflow_dispatch`):
+
+1. Устанавливает **JDK 21**, **Android SDK** и **Gradle 9.3.1**.
+2. Декодирует `debug.keystore.base64` в `debug.keystore`.
+3. Запускает unit-тесты (`:app:testDebugUnitTest`).
+4. Собирает **Debug APK** (`:app:assembleDebug`) и загружает его в Artifacts (`WidgetCraft-debug-apk`).
+5. Если в **Settings → Secrets and variables → Actions** добавлены секреты `KEYSTORE_BASE64`, `STORE_PASSWORD` и `KEY_PASSWORD`, дополнительно собирает подписанный **Release APK** (`WidgetCraft-release-apk`).
+
+Чтобы подготовить `KEYSTORE_BASE64` из файла `.jks`:
+
+```bash
+base64 -w 0 my-upload-key.jks
+```
+
+---
+
+## Лицензия
+
+Проект распространяется под лицензией **GNU General Public License v3.0 (GPLv3)**.
+Полный текст лицензии доступен в файле [`LICENSE`](LICENSE) и внутри приложения в разделе **«О программе и лицензия GPLv3»**.

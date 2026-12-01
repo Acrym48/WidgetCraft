@@ -1,0 +1,44 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+
+WidgetCraft — свободное программное обеспечение: вы можете распространять его и/или изменять на условиях Стандартной общественной лицензии GNU (GNU GPL) версии 3, опубликованной Фондом свободного программного обеспечения.
+
+Основные свободы GNU GPL v3.0:
+1. Свобода запускать программу в любых целях.
+2. Свобода изучать работу программы и изменять её исходный код под свои задачи.
+3. Свобода распространять точные копии программы.
+4. Свобода распространять модифицированные версии программы на тех же условиях (Copyleft — производные работы также распространяются под GPLv3).
+
+Отказ от гарантий (Разделы 15–16 GPLv3):
+Программа распространяется «КАК ЕСТЬ» (AS IS), без каких-либо явных или подразумеваемых гарантий, включая гарантии товарной пригодности и пригодности для конкретной цели.
+
+---
+
+TERMS AND CONDITIONS (Summary & Core Clauses)
+
+0. Definitions.
+"This License" refers to version 3 of the GNU General Public License.
+"The Program" refers to any copyrightable work licensed under this License.
+
+2. Basic Permissions.
+All rights granted under this License are granted for the term of copyright on the Program, and are irrevocable provided the stated conditions are met. This License explicitly affirms your unlimited permission to run the unmodified Program.
+
+4. Conveying Verbatim Copies.
+You may convey verbatim copies of the Program's source code as you receive it, in any medium, provided that you conspicuously and appropriately publish on each copy an appropriate copyright notice and give all recipients a copy of this License along with the Program.
+
+5. Conveying Modified Source Versions.
+You may convey a work based on the Program under the terms of section 4, provided that the work carries prominent notices stating that you modified it, is licensed as a whole under this License (GPLv3), and preserves all legal notices.
+
+6. Conveying Non-Source Forms.
+You may convey a covered work in object code form (such as an Android APK/AAB) under sections 4 and 5, provided that you also convey the Machine-Readable Corresponding Source under the terms of this License.
+
+15. Disclaimer of Warranty.
+THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY APPLICABLE LAW. THE COPYRIGHT HOLDERS PROVIDE THE PROGRAM "AS IS" WITHOUT WARRANTY OF ANY KIND.
+
+16. Limitation of Liability.
+IN NO EVENT WILL ANY COPYRIGHT HOLDER BE LIABLE FOR DAMAGES ARISING OUT OF THE USE OR INABILITY TO USE THE PROGRAM.
+
+Полный текст официальной лицензии GNU GPL v3.0:
+https://www.gnu.org/licenses/gpl-3.0.txt

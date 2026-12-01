@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">WidgetCraft</string>
+    <string name="appwidget_description">Ваш пользовательский HTML, CSS и JS виджет из WidgetCraft</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "WidgetCraft",
+  "description": "Material You студия для создания и предпросмотра интерактивных виджетов на HTML, CSS и JavaScript.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

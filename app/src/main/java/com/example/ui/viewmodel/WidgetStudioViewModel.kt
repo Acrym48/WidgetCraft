@@ -1,0 +1,611 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiPreferencesRepository
+import com.example.data.AiWidgetService
+import com.example.data.ImportedWidgetArchive
+import com.example.data.WidgetRepository
+import com.example.model.AiProviderConfig
+import com.example.model.ConsoleEntry
+import com.example.model.ConsoleLevel
+import com.example.model.WidgetProject
+import com.example.model.WidgetSizePreset
+import com.example.model.WidgetTemplate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+sealed interface AiGenerationUiState {
+    data object Idle : AiGenerationUiState
+    data object Loading : AiGenerationUiState
+    data class Error(val message: String) : AiGenerationUiState
+}
+
+sealed interface AiTestUiState {
+    data object Idle : AiTestUiState
+    data object Testing : AiTestUiState
+    data class Success(val message: String) : AiTestUiState
+    data class Error(val message: String) : AiTestUiState
+}
+
+enum class StudioCodeTab(val label: String) {
+    HTML("HTML"),
+    CSS("CSS"),
+    JS("JS"),
+    SETTINGS("Настройки")
+}
+
+enum class DashboardFilter(val label: String) {
+    ALL("Все"),
+    FAVORITES("Избранные"),
+    TWO_BY_TWO("2×2"),
+    FOUR_BY_TWO("4×2"),
+    FOUR_BY_FOUR("4×4")
+}
+
+private val DEFAULT_HTML = """
+<div class="widget-card">
+  <div class="badge">Material You</div>
+  <div class="counter" id="count">0</div>
+  <button class="action" id="tapBtn">Нажми меня</button>
+</div>
+""".trimIndent()
+
+private val DEFAULT_CSS = """
+.widget-card {
+  width: 100%;
+  height: 100%;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border-radius: 26px;
+  padding: clamp(8px, 6.5vmin, 16px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(4px, 2vmin, 8px);
+}
+.badge {
+  flex-shrink: 0;
+  background: var(--md-surface);
+  color: var(--md-primary);
+  font-size: clamp(10px, 6vmin, 12px);
+  font-weight: 700;
+  padding: clamp(3px, 2vmin, 4px) clamp(8px, 5vmin, 12px);
+  border-radius: 999px;
+}
+.counter {
+  font-size: clamp(24px, 22vmin, 42px);
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.action {
+  flex-shrink: 0;
+  width: 100%;
+  border: none;
+  border-radius: 999px;
+  padding: clamp(7px, 4.5vmin, 10px) 12px;
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  font-size: clamp(11px, 6.5vmin, 14px);
+  font-weight: 700;
+  cursor: pointer;
+}
+""".trimIndent()
+
+private val DEFAULT_JS = """
+let taps = 0;
+const countEl = document.getElementById('count');
+document.getElementById('tapBtn').addEventListener('click', () => {
+  taps++;
+  countEl.textContent = taps;
+  console.log('Нажатий:', taps);
+});
+""".trimIndent()
+
+data class EditorDraftState(
+    val editingWidgetId: Long? = null,
+    val title: String = "Мой виджет",
+    val description: String = "Интерактивный виджет Material You",
+    val htmlCode: String = DEFAULT_HTML,
+    val cssCode: String = DEFAULT_CSS,
+    val jsCode: String = DEFAULT_JS,
+    val sizePreset: WidgetSizePreset = WidgetSizePreset.TWO_BY_TWO,
+    val favorite: Boolean = false,
+    val useMaterialTokens: Boolean = true,
+    val activeTab: StudioCodeTab = StudioCodeTab.HTML,
+    val autoRun: Boolean = true,
+    val runRevision: Int = 1,
+    val isDirty: Boolean = false,
+    val isSaving: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val consoleLogs: List<ConsoleEntry> = emptyList()
+)
+
+class WidgetStudioViewModel(
+    private val repository: WidgetRepository,
+    private val aiPreferencesRepository: AiPreferencesRepository,
+    private val aiWidgetService: AiWidgetService
+) : ViewModel() {
+
+    val widgetsState: StateFlow<UiState<List<WidgetProject>>> =
+        repository.observeWidgets()
+            .map<List<WidgetProject>, UiState<List<WidgetProject>>> { UiState.Success(it) }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing local widgets", error)
+                emit(UiState.Error(error.message ?: "Не удалось загрузить виджеты"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    val aiConfig: StateFlow<AiProviderConfig> =
+        aiPreferencesRepository.configFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = AiProviderConfig()
+            )
+
+    private val _aiGenerationState = MutableStateFlow<AiGenerationUiState>(AiGenerationUiState.Idle)
+    val aiGenerationState: StateFlow<AiGenerationUiState> = _aiGenerationState.asStateFlow()
+
+    private val _aiTestState = MutableStateFlow<AiTestUiState>(AiTestUiState.Idle)
+    val aiTestState: StateFlow<AiTestUiState> = _aiTestState.asStateFlow()
+
+    private val _editorState = MutableStateFlow(EditorDraftState())
+    val editorState: StateFlow<EditorDraftState> = _editorState.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _activeFilter = MutableStateFlow(DashboardFilter.ALL)
+    val activeFilter: StateFlow<DashboardFilter> = _activeFilter.asStateFlow()
+
+    private var consoleIdSeq = 0L
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setDashboardFilter(filter: DashboardFilter) {
+        _activeFilter.value = filter
+    }
+
+    fun startNewWidget() {
+        _editorState.value = EditorDraftState(
+            editingWidgetId = null,
+            title = "Новый виджет",
+            description = "Создан в WidgetCraft",
+            htmlCode = DEFAULT_HTML,
+            cssCode = DEFAULT_CSS,
+            jsCode = DEFAULT_JS,
+            sizePreset = WidgetSizePreset.TWO_BY_TWO,
+            favorite = false,
+            useMaterialTokens = true,
+            activeTab = StudioCodeTab.HTML,
+            autoRun = true,
+            runRevision = _editorState.value.runRevision + 1,
+            isDirty = true,
+            consoleLogs = emptyList()
+        )
+    }
+
+    fun openWidgetInStudio(widget: WidgetProject) {
+        _editorState.value = EditorDraftState(
+            editingWidgetId = widget.id.takeIf { it > 0L },
+            title = widget.title,
+            description = widget.description,
+            htmlCode = widget.htmlCode,
+            cssCode = widget.cssCode,
+            jsCode = widget.jsCode,
+            sizePreset = widget.resolvedSizePreset(),
+            favorite = widget.favorite,
+            useMaterialTokens = widget.useMaterialTokens,
+            activeTab = StudioCodeTab.HTML,
+            autoRun = _editorState.value.autoRun,
+            runRevision = _editorState.value.runRevision + 1,
+            isDirty = false,
+            createdAtMillis = widget.createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            consoleLogs = emptyList()
+        )
+    }
+
+    fun openTemplateInStudio(template: WidgetTemplate) {
+        _editorState.value = EditorDraftState(
+            editingWidgetId = null,
+            title = template.title,
+            description = template.description,
+            htmlCode = template.htmlCode,
+            cssCode = template.cssCode,
+            jsCode = template.jsCode,
+            sizePreset = template.sizePreset,
+            favorite = false,
+            useMaterialTokens = true,
+            activeTab = StudioCodeTab.HTML,
+            autoRun = true,
+            runRevision = _editorState.value.runRevision + 1,
+            isDirty = true,
+            consoleLogs = emptyList()
+        )
+    }
+
+    fun cloneTemplateLocally(
+        template: WidgetTemplate,
+        onResult: (Result<Long>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.createWidget(
+                title = template.title,
+                description = template.description,
+                htmlCode = template.htmlCode,
+                cssCode = template.cssCode,
+                jsCode = template.jsCode,
+                sizePreset = template.sizePreset,
+                favorite = false,
+                useMaterialTokens = true
+            )
+            onResult(result)
+        }
+    }
+
+    fun duplicateWidget(
+        widget: WidgetProject,
+        onResult: (Result<Long>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val copyTitle = "${widget.title} (копия)".take(WidgetRepository.MAX_TITLE_LEN)
+            val result = repository.createWidget(
+                title = copyTitle,
+                description = widget.description,
+                htmlCode = widget.htmlCode,
+                cssCode = widget.cssCode,
+                jsCode = widget.jsCode,
+                sizePreset = widget.resolvedSizePreset(),
+                favorite = false,
+                useMaterialTokens = widget.useMaterialTokens
+            )
+            onResult(result)
+        }
+    }
+
+    fun importWidgetFromArchive(
+        archive: ImportedWidgetArchive,
+        onResult: (Result<WidgetProject>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val createRes = repository.createWidget(
+                title = archive.title,
+                description = archive.description,
+                htmlCode = archive.htmlCode,
+                cssCode = archive.cssCode,
+                jsCode = archive.jsCode,
+                sizePreset = archive.sizePreset,
+                favorite = false,
+                useMaterialTokens = archive.useMaterialTokens,
+                createdAtMillis = archive.createdAtMillis
+            )
+            createRes.fold(
+                onSuccess = { newId ->
+                    val project = repository.getWidgetById(newId) ?: WidgetProject(
+                        id = newId,
+                        title = archive.title,
+                        description = archive.description,
+                        htmlCode = archive.htmlCode,
+                        cssCode = archive.cssCode,
+                        jsCode = archive.jsCode,
+                        sizePreset = archive.sizePreset.rawValue,
+                        favorite = false,
+                        useMaterialTokens = archive.useMaterialTokens,
+                        createdAtMillis = archive.createdAtMillis,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    openWidgetInStudio(project)
+                    onResult(Result.success(project))
+                },
+                onFailure = { error ->
+                    onResult(Result.failure(error))
+                }
+            )
+        }
+    }
+
+    fun updateTitle(value: String) {
+        _editorState.update {
+            it.copy(title = value.take(WidgetRepository.MAX_TITLE_LEN), isDirty = true)
+        }
+    }
+
+    fun updateDescription(value: String) {
+        _editorState.update {
+            it.copy(description = value.take(WidgetRepository.MAX_DESC_LEN), isDirty = true)
+        }
+    }
+
+    fun updateHtmlCode(value: String) {
+        _editorState.update {
+            it.copy(htmlCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
+        }
+    }
+
+    fun updateCssCode(value: String) {
+        _editorState.update {
+            it.copy(cssCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
+        }
+    }
+
+    fun updateJsCode(value: String) {
+        _editorState.update {
+            it.copy(jsCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
+        }
+    }
+
+    fun updateSizePreset(preset: WidgetSizePreset) {
+        _editorState.update { it.copy(sizePreset = preset, isDirty = true) }
+    }
+
+    fun updateUseMaterialTokens(enabled: Boolean) {
+        _editorState.update {
+            it.copy(
+                useMaterialTokens = enabled,
+                isDirty = true,
+                runRevision = it.runRevision + 1
+            )
+        }
+    }
+
+    fun updateEditorFavorite(favorite: Boolean) {
+        _editorState.update { it.copy(favorite = favorite, isDirty = true) }
+    }
+
+    fun selectCodeTab(tab: StudioCodeTab) {
+        _editorState.update { it.copy(activeTab = tab) }
+    }
+
+    fun toggleAutoRun() {
+        _editorState.update {
+            val next = !it.autoRun
+            it.copy(autoRun = next, runRevision = if (next) it.runRevision + 1 else it.runRevision)
+        }
+    }
+
+    fun triggerManualRun() {
+        _editorState.update {
+            it.copy(consoleLogs = emptyList(), runRevision = it.runRevision + 1)
+        }
+    }
+
+    fun appendSnippetToActiveTab(snippet: String) {
+        _editorState.update { state ->
+            when (state.activeTab) {
+                StudioCodeTab.HTML -> state.copy(
+                    htmlCode = (state.htmlCode + snippet).take(WidgetRepository.MAX_CODE_LEN),
+                    isDirty = true
+                )
+                StudioCodeTab.CSS -> state.copy(
+                    cssCode = (state.cssCode + snippet).take(WidgetRepository.MAX_CODE_LEN),
+                    isDirty = true
+                )
+                StudioCodeTab.JS -> state.copy(
+                    jsCode = (state.jsCode + snippet).take(WidgetRepository.MAX_CODE_LEN),
+                    isDirty = true
+                )
+                StudioCodeTab.SETTINGS -> state
+            }
+        }
+    }
+
+    fun appendConsoleLog(level: ConsoleLevel, message: String, line: Int) {
+        if (message.isBlank()) return
+        consoleIdSeq += 1
+        val entry = ConsoleEntry(
+            id = consoleIdSeq,
+            level = level,
+            message = message,
+            line = line
+        )
+        _editorState.update { state ->
+            state.copy(consoleLogs = (state.consoleLogs + entry).takeLast(50))
+        }
+    }
+
+    fun clearConsole() {
+        _editorState.update { it.copy(consoleLogs = emptyList()) }
+    }
+
+    suspend fun getWidgetById(widgetId: Long): WidgetProject? =
+        repository.getWidgetById(widgetId)
+
+    fun saveCurrentWidget(onResult: (Result<Unit>) -> Unit) {
+        saveCurrentWidgetWithId { res ->
+            onResult(res.map { Unit })
+        }
+    }
+
+    fun saveCurrentWidgetWithId(onResult: (Result<Long>) -> Unit) {
+        val current = _editorState.value
+        if (current.isSaving) return
+        val cleanTitle = current.title.trim()
+        if (cleanTitle.isEmpty()) {
+            onResult(Result.failure(IllegalArgumentException("Введите название виджета")))
+            return
+        }
+
+        _editorState.update { it.copy(isSaving = true) }
+        viewModelScope.launch {
+            val existingId = current.editingWidgetId
+            if (existingId == null || existingId <= 0L) {
+                val createRes = repository.createWidget(
+                    title = cleanTitle,
+                    description = current.description,
+                    htmlCode = current.htmlCode,
+                    cssCode = current.cssCode,
+                    jsCode = current.jsCode,
+                    sizePreset = current.sizePreset,
+                    favorite = current.favorite,
+                    useMaterialTokens = current.useMaterialTokens
+                )
+                createRes.fold(
+                    onSuccess = { newId ->
+                        val savedWidget = repository.getWidgetById(newId)
+                        _editorState.update {
+                            it.copy(
+                                editingWidgetId = newId,
+                                title = cleanTitle,
+                                isDirty = false,
+                                isSaving = false,
+                                createdAtMillis = savedWidget?.createdAtMillis?.takeIf { ts -> ts > 0L }
+                                    ?: it.createdAtMillis
+                            )
+                        }
+                        onResult(Result.success(newId))
+                    },
+                    onFailure = { error ->
+                        _editorState.update { it.copy(isSaving = false) }
+                        onResult(Result.failure(error))
+                    }
+                )
+            } else {
+                val updateRes = repository.updateWidget(
+                    widgetId = existingId,
+                    title = cleanTitle,
+                    description = current.description,
+                    htmlCode = current.htmlCode,
+                    cssCode = current.cssCode,
+                    jsCode = current.jsCode,
+                    sizePreset = current.sizePreset,
+                    favorite = current.favorite,
+                    useMaterialTokens = current.useMaterialTokens
+                )
+                updateRes.fold(
+                    onSuccess = {
+                        _editorState.update {
+                            it.copy(
+                                title = cleanTitle,
+                                isDirty = false,
+                                isSaving = false
+                            )
+                        }
+                        onResult(Result.success(existingId))
+                    },
+                    onFailure = { error ->
+                        _editorState.update { it.copy(isSaving = false) }
+                        onResult(Result.failure(error))
+                    }
+                )
+            }
+        }
+    }
+
+    fun toggleFavorite(widget: WidgetProject, onError: (Throwable) -> Unit) {
+        if (widget.id <= 0L) return
+        viewModelScope.launch {
+            val res = repository.toggleFavorite(widget.id, !widget.favorite)
+            res.onFailure(onError)
+        }
+    }
+
+    fun deleteWidget(widgetId: Long, onResult: (Result<Unit>) -> Unit) {
+        if (widgetId <= 0L) return
+        viewModelScope.launch {
+            val res = repository.deleteWidget(widgetId)
+            if (res.isSuccess && _editorState.value.editingWidgetId == widgetId) {
+                _editorState.update { it.copy(editingWidgetId = null, isDirty = true) }
+            }
+            onResult(res)
+        }
+    }
+
+    fun saveAiConfig(config: AiProviderConfig, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            aiPreferencesRepository.saveConfig(config)
+            _aiTestState.value = AiTestUiState.Idle
+            onSaved()
+        }
+    }
+
+    fun resetAiStates() {
+        _aiGenerationState.value = AiGenerationUiState.Idle
+        _aiTestState.value = AiTestUiState.Idle
+    }
+
+    fun testAiConnection(config: AiProviderConfig) {
+        _aiTestState.value = AiTestUiState.Testing
+        viewModelScope.launch {
+            val res = aiWidgetService.testConnection(config)
+            _aiTestState.value = res.fold(
+                onSuccess = { reply -> AiTestUiState.Success("Подключено ($reply)") },
+                onFailure = { err -> AiTestUiState.Error(err.localizedMessage ?: "Ошибка подключения") }
+            )
+        }
+    }
+
+    fun generateWidgetWithAi(
+        prompt: String,
+        modifyExisting: Boolean,
+        onGenerated: (String) -> Unit
+    ) {
+        val currentDraft = _editorState.value
+        val activeConfig = aiConfig.value
+        _aiGenerationState.value = AiGenerationUiState.Loading
+        viewModelScope.launch {
+            val res = aiWidgetService.generateWidget(
+                config = activeConfig,
+                userPrompt = prompt,
+                currentTitle = currentDraft.title,
+                currentHtml = currentDraft.htmlCode,
+                currentCss = currentDraft.cssCode,
+                currentJs = currentDraft.jsCode,
+                modifyExisting = modifyExisting
+            )
+            res.fold(
+                onSuccess = { generated ->
+                    _editorState.update { state ->
+                        state.copy(
+                            title = if (generated.title.isNotBlank()) generated.title else state.title,
+                            description = if (generated.description.isNotBlank()) generated.description else state.description,
+                            htmlCode = generated.htmlCode,
+                            cssCode = generated.cssCode,
+                            jsCode = generated.jsCode,
+                            isDirty = true,
+                            consoleLogs = emptyList(),
+                            runRevision = state.runRevision + 1
+                        )
+                    }
+                    _aiGenerationState.value = AiGenerationUiState.Idle
+                    onGenerated(generated.title)
+                },
+                onFailure = { err ->
+                    Log.e(TAG, "AI widget generation failed", err)
+                    _aiGenerationState.value = AiGenerationUiState.Error(
+                        err.localizedMessage ?: "Не удалось сгенерировать виджет"
+                    )
+                }
+            )
+        }
+    }
+
+    private companion object {
+        const val TAG = "WidgetStudioVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}
