@@ -130,7 +130,7 @@ data class EditorDraftState(
     val sizePreset: WidgetSizePreset = WidgetSizePreset.TWO_BY_TWO,
     val favorite: Boolean = false,
     val useMaterialTokens: Boolean = true,
-    val refreshIntervalSeconds: Int = 0,
+    val refreshIntervalMillis: Long = 0L,
     val activeTab: StudioCodeTab = StudioCodeTab.HTML,
     val autoRun: Boolean = true,
     val runRevision: Int = 1,
@@ -204,7 +204,7 @@ class WidgetStudioViewModel(
             sizePreset = WidgetSizePreset.TWO_BY_TWO,
             favorite = false,
             useMaterialTokens = true,
-            refreshIntervalSeconds = 0,
+            refreshIntervalMillis = 0L,
             activeTab = StudioCodeTab.HTML,
             autoRun = true,
             runRevision = _editorState.value.runRevision + 1,
@@ -224,7 +224,7 @@ class WidgetStudioViewModel(
             sizePreset = widget.resolvedSizePreset(),
             favorite = widget.favorite,
             useMaterialTokens = widget.useMaterialTokens,
-            refreshIntervalSeconds = widget.resolvedRefreshIntervalSeconds(),
+            refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
             activeTab = StudioCodeTab.HTML,
             autoRun = _editorState.value.autoRun,
             runRevision = _editorState.value.runRevision + 1,
@@ -245,7 +245,7 @@ class WidgetStudioViewModel(
             sizePreset = template.sizePreset,
             favorite = false,
             useMaterialTokens = true,
-            refreshIntervalSeconds = template.refreshInterval.seconds,
+            refreshIntervalMillis = template.refreshInterval.millis,
             activeTab = StudioCodeTab.HTML,
             autoRun = true,
             runRevision = _editorState.value.runRevision + 1,
@@ -268,7 +268,7 @@ class WidgetStudioViewModel(
                 sizePreset = template.sizePreset,
                 favorite = false,
                 useMaterialTokens = true,
-                refreshIntervalSeconds = template.refreshInterval.seconds
+                refreshIntervalMillis = template.refreshInterval.millis
             )
             onResult(result)
         }
@@ -289,7 +289,7 @@ class WidgetStudioViewModel(
                 sizePreset = widget.resolvedSizePreset(),
                 favorite = false,
                 useMaterialTokens = widget.useMaterialTokens,
-                refreshIntervalSeconds = widget.resolvedRefreshIntervalSeconds()
+                refreshIntervalMillis = widget.resolvedRefreshIntervalMillis()
             )
             onResult(result)
         }
@@ -309,7 +309,7 @@ class WidgetStudioViewModel(
                 sizePreset = archive.sizePreset,
                 favorite = false,
                 useMaterialTokens = archive.useMaterialTokens,
-                refreshIntervalSeconds = archive.refreshIntervalSeconds,
+                refreshIntervalMillis = archive.refreshIntervalMillis,
                 createdAtMillis = archive.createdAtMillis
             )
             createRes.fold(
@@ -324,8 +324,9 @@ class WidgetStudioViewModel(
                         sizePreset = archive.sizePreset.rawValue,
                         favorite = false,
                         useMaterialTokens = archive.useMaterialTokens,
-                        refreshIntervalMinutes = archive.refreshIntervalSeconds / 60,
+                        refreshIntervalMinutes = (archive.refreshIntervalMillis / 60_000L).toInt(),
                         refreshIntervalSeconds = archive.refreshIntervalSeconds,
+                        refreshIntervalMillis = archive.refreshIntervalMillis,
                         createdAtMillis = archive.createdAtMillis,
                         updatedAtMillis = System.currentTimeMillis()
                     )
@@ -373,9 +374,13 @@ class WidgetStudioViewModel(
         _editorState.update { it.copy(sizePreset = preset, isDirty = true) }
     }
 
-    fun updateRefreshIntervalSeconds(seconds: Int) {
-        val safe = seconds.coerceIn(0, WidgetRefreshInterval.MAX_CUSTOM_SECONDS)
-        _editorState.update { it.copy(refreshIntervalSeconds = safe, isDirty = true) }
+    fun updateRefreshIntervalMillis(millis: Long) {
+        val safe = if (millis <= 0L) {
+            0L
+        } else {
+            millis.coerceIn(WidgetRefreshInterval.MIN_CUSTOM_MILLIS, WidgetRefreshInterval.MAX_CUSTOM_MILLIS)
+        }
+        _editorState.update { it.copy(refreshIntervalMillis = safe, isDirty = true) }
     }
 
     fun updateUseMaterialTokens(enabled: Boolean) {
@@ -478,7 +483,7 @@ class WidgetStudioViewModel(
                     sizePreset = current.sizePreset,
                     favorite = current.favorite,
                     useMaterialTokens = current.useMaterialTokens,
-                    refreshIntervalSeconds = current.refreshIntervalSeconds
+                    refreshIntervalMillis = current.refreshIntervalMillis
                 )
                 createRes.fold(
                     onSuccess = { newId ->
@@ -511,7 +516,7 @@ class WidgetStudioViewModel(
                     sizePreset = current.sizePreset,
                     favorite = current.favorite,
                     useMaterialTokens = current.useMaterialTokens,
-                    refreshIntervalSeconds = current.refreshIntervalSeconds
+                    refreshIntervalMillis = current.refreshIntervalMillis
                 )
                 updateRes.fold(
                     onSuccess = {

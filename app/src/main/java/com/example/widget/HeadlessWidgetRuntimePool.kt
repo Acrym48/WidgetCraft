@@ -155,7 +155,7 @@ object HeadlessWidgetRuntimePool {
                 evaluateWidgetUpdateHookOnMain(entry.webView)
             }
             if (tickOutcome == "hook") {
-                delay(90L)
+                delay(35L)
             } else {
                 val reloaded = ensureLoadedEntry(
                     appContext = appContext,

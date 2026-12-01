@@ -360,7 +360,7 @@ class WidgetPickerConfigActivity : ComponentActivity() {
             sizePreset = template.sizePreset,
             favorite = false,
             useMaterialTokens = true,
-            refreshIntervalSeconds = template.refreshInterval.seconds
+            refreshIntervalMillis = template.refreshInterval.millis
         ).getOrNull()
 
         if (createdId != null && createdId > 0L) {

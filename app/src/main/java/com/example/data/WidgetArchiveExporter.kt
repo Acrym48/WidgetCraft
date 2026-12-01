@@ -24,6 +24,7 @@ data class WidgetArchiveManifest(
     val useMaterialTokens: Boolean = true,
     val refreshIntervalMinutes: Int = 0,
     val refreshIntervalSeconds: Int = 0,
+    val refreshIntervalMillis: Long = 0L,
     val createdAtMillis: Long,
     val createdAtIso: String,
     val files: List<String> = listOf("index.html", "style.css", "script.js")
@@ -39,6 +40,7 @@ data class ImportedWidgetArchive(
     val useMaterialTokens: Boolean,
     val refreshInterval: WidgetRefreshInterval,
     val refreshIntervalSeconds: Int,
+    val refreshIntervalMillis: Long,
     val createdAtMillis: Long
 )
 
@@ -59,10 +61,14 @@ object WidgetArchiveExporter {
         useMaterialTokens: Boolean,
         createdAtMillis: Long,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
-        refreshIntervalSeconds: Int = refreshInterval.seconds
+        refreshIntervalSeconds: Int = refreshInterval.seconds,
+        refreshIntervalMillis: Long = refreshInterval.millis
     ): String {
         val safeTimestamp = if (createdAtMillis > 0L) createdAtMillis else System.currentTimeMillis()
-        val safeRefreshSeconds = refreshIntervalSeconds.coerceIn(0, WidgetRefreshInterval.MAX_CUSTOM_SECONDS)
+        val safeRefreshMillis = WidgetRefreshInterval.resolveMillis(
+            millis = refreshIntervalMillis,
+            legacySeconds = refreshIntervalSeconds
+        )
         val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
@@ -71,8 +77,9 @@ object WidgetArchiveExporter {
             description = description,
             sizePreset = sizePreset.rawValue,
             useMaterialTokens = useMaterialTokens,
-            refreshIntervalMinutes = safeRefreshSeconds / 60,
-            refreshIntervalSeconds = safeRefreshSeconds,
+            refreshIntervalMinutes = (safeRefreshMillis / 60_000L).toInt(),
+            refreshIntervalSeconds = (safeRefreshMillis / 1000L).toInt(),
+            refreshIntervalMillis = safeRefreshMillis,
             createdAtMillis = safeTimestamp,
             createdAtIso = formatter.format(Date(safeTimestamp))
         )
@@ -89,7 +96,8 @@ object WidgetArchiveExporter {
         useMaterialTokens: Boolean,
         createdAtMillis: Long,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
-        refreshIntervalSeconds: Int = refreshInterval.seconds
+        refreshIntervalSeconds: Int = refreshInterval.seconds,
+        refreshIntervalMillis: Long = refreshInterval.millis
     ): ByteArray {
         val baos = ByteArrayOutputStream()
         writeWcrZip(
@@ -103,7 +111,8 @@ object WidgetArchiveExporter {
             useMaterialTokens = useMaterialTokens,
             createdAtMillis = createdAtMillis,
             refreshInterval = refreshInterval,
-            refreshIntervalSeconds = refreshIntervalSeconds
+            refreshIntervalSeconds = refreshIntervalSeconds,
+            refreshIntervalMillis = refreshIntervalMillis
         )
         return baos.toByteArray()
     }
@@ -119,7 +128,8 @@ object WidgetArchiveExporter {
         useMaterialTokens: Boolean,
         createdAtMillis: Long,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
-        refreshIntervalSeconds: Int = refreshInterval.seconds
+        refreshIntervalSeconds: Int = refreshInterval.seconds,
+        refreshIntervalMillis: Long = refreshInterval.millis
     ) {
         val manifestJson = buildManifestJson(
             title = title,
@@ -128,7 +138,8 @@ object WidgetArchiveExporter {
             useMaterialTokens = useMaterialTokens,
             createdAtMillis = createdAtMillis,
             refreshInterval = refreshInterval,
-            refreshIntervalSeconds = refreshIntervalSeconds
+            refreshIntervalSeconds = refreshIntervalSeconds,
+            refreshIntervalMillis = refreshIntervalMillis
         )
         ZipOutputStream(outputStream).use { zip ->
             writeUtf8Entry(zip, "manifest.json", manifestJson)
@@ -209,8 +220,9 @@ object WidgetArchiveExporter {
         val resolvedDescription = manifest?.description?.trim().orEmpty()
             .take(WidgetRepository.MAX_DESC_LEN)
 
-        val resolvedSeconds = WidgetRefreshInterval.resolveSeconds(
-            seconds = manifest?.refreshIntervalSeconds,
+        val resolvedMillis = WidgetRefreshInterval.resolveMillis(
+            millis = manifest?.refreshIntervalMillis,
+            legacySeconds = manifest?.refreshIntervalSeconds,
             legacyMinutes = manifest?.refreshIntervalMinutes
         )
 
@@ -222,8 +234,9 @@ object WidgetArchiveExporter {
             jsCode = (entries["script.js"] ?: "").take(WidgetRepository.MAX_CODE_LEN),
             sizePreset = WidgetSizePreset.fromRaw(manifest?.sizePreset),
             useMaterialTokens = manifest?.useMaterialTokens ?: true,
-            refreshInterval = WidgetRefreshInterval.fromSeconds(resolvedSeconds),
-            refreshIntervalSeconds = resolvedSeconds,
+            refreshInterval = WidgetRefreshInterval.fromMillis(resolvedMillis),
+            refreshIntervalSeconds = (resolvedMillis / 1000L).toInt(),
+            refreshIntervalMillis = resolvedMillis,
             createdAtMillis = manifest?.createdAtMillis?.takeIf { it > 0L } ?: System.currentTimeMillis()
         )
     }

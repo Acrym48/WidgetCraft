@@ -175,7 +175,7 @@ private data class PendingArchiveExport(
     val jsCode: String,
     val sizePreset: WidgetSizePreset,
     val useMaterialTokens: Boolean,
-    val refreshIntervalSeconds: Int,
+    val refreshIntervalMillis: Long,
     val createdAtMillis: Long
 )
 
@@ -313,7 +313,7 @@ private fun WidgetCraftMainShell(
                         sizePreset = pending.sizePreset,
                         useMaterialTokens = pending.useMaterialTokens,
                         createdAtMillis = pending.createdAtMillis,
-                        refreshIntervalSeconds = pending.refreshIntervalSeconds
+                        refreshIntervalMillis = pending.refreshIntervalMillis
                     )
                 } ?: error("Не удалось открыть файл для записи")
             }.onSuccess {
@@ -332,7 +332,7 @@ private fun WidgetCraftMainShell(
         jsCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
-        refreshIntervalSeconds: Int,
+        refreshIntervalMillis: Long,
         createdAtMillis: Long
     ) {
         val resolvedCreatedAt = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -344,7 +344,7 @@ private fun WidgetCraftMainShell(
             jsCode = jsCode,
             sizePreset = sizePreset,
             useMaterialTokens = useMaterialTokens,
-            refreshIntervalSeconds = refreshIntervalSeconds,
+            refreshIntervalMillis = refreshIntervalMillis,
             createdAtMillis = resolvedCreatedAt
         )
         val safeName = title.lowercase().replace(Regex("[^a-zа-я0-9]+"), "_").trim('_').ifBlank { "widget" }
@@ -359,7 +359,7 @@ private fun WidgetCraftMainShell(
         jsCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
-        refreshIntervalSeconds: Int,
+        refreshIntervalMillis: Long,
         createdAtMillis: Long
     ) {
         val manifestJson = WidgetArchiveExporter.buildManifestJson(
@@ -368,7 +368,7 @@ private fun WidgetCraftMainShell(
             sizePreset = sizePreset,
             useMaterialTokens = useMaterialTokens,
             createdAtMillis = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
-            refreshIntervalSeconds = refreshIntervalSeconds
+            refreshIntervalMillis = refreshIntervalMillis
         )
         val shareText = buildString {
             appendLine("=== manifest.json ===")
@@ -761,7 +761,7 @@ private fun WidgetCraftMainShell(
                                         jsCode = widget.jsCode,
                                         sizePreset = widget.resolvedSizePreset(),
                                         useMaterialTokens = widget.useMaterialTokens,
-                                        refreshIntervalSeconds = widget.resolvedRefreshIntervalSeconds(),
+                                        refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
                                         createdAtMillis = widget.createdAtMillis
                                     )
                                 },
@@ -802,7 +802,7 @@ private fun WidgetCraftMainShell(
                                 onCssChange = viewModel::updateCssCode,
                                 onJsChange = viewModel::updateJsCode,
                                 onSizePresetChange = viewModel::updateSizePreset,
-                                onRefreshIntervalSecondsChange = viewModel::updateRefreshIntervalSeconds,
+                                onRefreshIntervalMillisChange = viewModel::updateRefreshIntervalMillis,
                                 onMaterialTokensChange = viewModel::updateUseMaterialTokens,
                                 onFavoriteChange = viewModel::updateEditorFavorite,
                                 onTabSelected = viewModel::selectCodeTab,
@@ -850,7 +850,7 @@ private fun WidgetCraftMainShell(
                                         jsCode = editorState.jsCode,
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
-                                        refreshIntervalSeconds = editorState.refreshIntervalSeconds,
+                                        refreshIntervalMillis = editorState.refreshIntervalMillis,
                                         createdAtMillis = editorState.createdAtMillis
                                     )
                                 },
@@ -863,7 +863,7 @@ private fun WidgetCraftMainShell(
                                         jsCode = editorState.jsCode,
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
-                                        refreshIntervalSeconds = editorState.refreshIntervalSeconds,
+                                        refreshIntervalMillis = editorState.refreshIntervalMillis,
                                         createdAtMillis = editorState.createdAtMillis
                                     )
                                 },

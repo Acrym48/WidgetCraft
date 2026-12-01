@@ -16,12 +16,17 @@ data class WidgetEntity(
     val useMaterialTokens: Boolean,
     val refreshIntervalMinutes: Int = 0,
     val refreshIntervalSeconds: Int = 0,
+    val refreshIntervalMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
-    fun resolvedRefreshIntervalSeconds(): Int =
-        com.example.model.WidgetRefreshInterval.resolveSeconds(
-            seconds = refreshIntervalSeconds,
+    fun resolvedRefreshIntervalMillis(): Long =
+        com.example.model.WidgetRefreshInterval.resolveMillis(
+            millis = refreshIntervalMillis,
+            legacySeconds = refreshIntervalSeconds,
             legacyMinutes = refreshIntervalMinutes
         )
+
+    fun resolvedRefreshIntervalSeconds(): Int =
+        (resolvedRefreshIntervalMillis() / 1000L).toInt()
 }

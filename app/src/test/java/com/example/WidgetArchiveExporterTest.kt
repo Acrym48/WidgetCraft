@@ -102,7 +102,7 @@ class WidgetArchiveExporterTest {
             sizePreset = WidgetSizePreset.TWO_BY_TWO,
             useMaterialTokens = false,
             createdAtMillis = createdAt,
-            refreshIntervalSeconds = 7
+            refreshIntervalMillis = 1500L
         )
 
         val imported = WidgetArchiveExporter.parseWcrBytes(bytes).getOrThrow()
@@ -113,7 +113,8 @@ class WidgetArchiveExporterTest {
         assertEquals("console.log(4);", imported.jsCode)
         assertEquals(WidgetSizePreset.TWO_BY_TWO, imported.sizePreset)
         assertFalse(imported.useMaterialTokens)
-        assertEquals(7, imported.refreshIntervalSeconds)
+        assertEquals(1500L, imported.refreshIntervalMillis)
+        assertEquals(1, imported.refreshIntervalSeconds)
         assertEquals(createdAt, imported.createdAtMillis)
     }
 

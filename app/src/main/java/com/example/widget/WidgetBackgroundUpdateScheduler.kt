@@ -46,15 +46,15 @@ object WidgetBackgroundUpdateScheduler {
     private var subMinuteTickerJob: Job? = null
 
     @Volatile
-    private var tickerMinSeconds: Int = 0
+    private var tickerMinMillis: Long = 0L
 
     @Volatile
-    private var latestSubMinuteSchedules: List<Pair<Int, Long>> = emptyList()
+    private var latestSubMinuteSchedules: List<Pair<Long, Long>> = emptyList()
 
     private data class ActiveScheduleItem(
         val appWidgetId: Int,
         val widget: WidgetEntity,
-        val intervalSeconds: Int,
+        val intervalMillis: Long,
         val lastRenderedAtMillis: Long
     )
 
@@ -100,7 +100,7 @@ object WidgetBackgroundUpdateScheduler {
 
             for (item in activeItems) {
                 if (isWidgetDueForRefresh(
-                        intervalSeconds = item.intervalSeconds,
+                        intervalMillis = item.intervalMillis,
                         lastRenderedAtMillis = item.lastRenderedAtMillis,
                         nowMillis = now,
                         forceAllActive = forceAllActive
@@ -140,7 +140,7 @@ object WidgetBackgroundUpdateScheduler {
         nowMillis: Long,
         forceAllActive: Boolean = false
     ): Boolean = isWidgetDueForRefresh(
-        intervalSeconds = interval.seconds,
+        intervalMillis = interval.millis,
         lastRenderedAtMillis = lastRenderedAtMillis,
         nowMillis = nowMillis,
         forceAllActive = forceAllActive
@@ -151,33 +151,47 @@ object WidgetBackgroundUpdateScheduler {
         lastRenderedAtMillis: Long,
         nowMillis: Long,
         forceAllActive: Boolean = false
+    ): Boolean = isWidgetDueForRefresh(
+        intervalMillis = intervalSeconds * 1000L,
+        lastRenderedAtMillis = lastRenderedAtMillis,
+        nowMillis = nowMillis,
+        forceAllActive = forceAllActive
+    )
+
+    internal fun isWidgetDueForRefresh(
+        intervalMillis: Long,
+        lastRenderedAtMillis: Long,
+        nowMillis: Long,
+        forceAllActive: Boolean = false
     ): Boolean {
-        if (intervalSeconds <= 0) return false
+        if (intervalMillis <= 0L) return false
         if (forceAllActive) return true
         if (lastRenderedAtMillis <= 0L) return true
         if (nowMillis < lastRenderedAtMillis) return true
 
         return when {
-            intervalSeconds == 1 -> {
+            intervalMillis < 1_000L -> {
+                (nowMillis - lastRenderedAtMillis) >= (intervalMillis - 80L)
+            }
+
+            intervalMillis == 1_000L -> {
                 val currentSecondBucket = nowMillis / 1000L
                 val lastSecondBucket = lastRenderedAtMillis / 1000L
                 currentSecondBucket != lastSecondBucket || (nowMillis - lastRenderedAtMillis) >= 900L
             }
 
-            intervalSeconds < 60 -> {
-                val intervalMs = intervalSeconds * 1000L
-                (nowMillis - lastRenderedAtMillis) >= (intervalMs - 200L)
+            intervalMillis < 60_000L -> {
+                (nowMillis - lastRenderedAtMillis) >= (intervalMillis - 200L)
             }
 
-            intervalSeconds == 60 -> {
+            intervalMillis == 60_000L -> {
                 val currentMinuteBucket = nowMillis / 60_000L
                 val lastMinuteBucket = lastRenderedAtMillis / 60_000L
                 currentMinuteBucket != lastMinuteBucket || (nowMillis - lastRenderedAtMillis) >= 55_000L
             }
 
             else -> {
-                val intervalMs = intervalSeconds * 1000L
-                (nowMillis - lastRenderedAtMillis) >= (intervalMs - 15_000L)
+                (nowMillis - lastRenderedAtMillis) >= (intervalMillis - 15_000L)
             }
         }
     }
@@ -185,26 +199,33 @@ object WidgetBackgroundUpdateScheduler {
     internal fun computeNextTriggerMillis(
         activeSchedules: List<Pair<WidgetRefreshInterval, Long>>,
         nowMillis: Long
-    ): Long? = computeNextTriggerMillisForSeconds(
-        activeSchedules = activeSchedules.map { (interval, ts) -> interval.seconds to ts },
+    ): Long? = computeNextTriggerMillisForMillis(
+        activeSchedules = activeSchedules.map { (interval, ts) -> interval.millis to ts },
         nowMillis = nowMillis
     )
 
     internal fun computeNextTriggerMillisForSeconds(
         activeSchedules: List<Pair<Int, Long>>,
         nowMillis: Long
+    ): Long? = computeNextTriggerMillisForMillis(
+        activeSchedules = activeSchedules.map { (seconds, ts) -> (seconds * 1000L) to ts },
+        nowMillis = nowMillis
+    )
+
+    internal fun computeNextTriggerMillisForMillis(
+        activeSchedules: List<Pair<Long, Long>>,
+        nowMillis: Long
     ): Long? {
         var earliest: Long? = null
-        for ((intervalSeconds, lastRenderedAt) in activeSchedules) {
-            if (intervalSeconds <= 0) continue
-            val candidate = if (intervalSeconds == 60) {
+        for ((intervalMillis, lastRenderedAt) in activeSchedules) {
+            if (intervalMillis <= 0L) continue
+            val candidate = if (intervalMillis == 60_000L) {
                 ((nowMillis / 60_000L) + 1L) * 60_000L + 150L
             } else {
-                val intervalMs = intervalSeconds * 1000L
                 val rawTarget = if (lastRenderedAt in 1L..nowMillis) {
-                    lastRenderedAt + intervalMs
+                    lastRenderedAt + intervalMillis
                 } else {
-                    nowMillis + intervalMs
+                    nowMillis + intervalMillis
                 }
                 maxOf(nowMillis + 15_000L, rawTarget)
             }
@@ -218,21 +239,28 @@ object WidgetBackgroundUpdateScheduler {
     internal fun computeNextSubMinuteDelayMillis(
         subMinuteSchedules: List<Pair<Int, Long>>,
         nowMillis: Long
+    ): Long? = computeNextSubMinuteDelayMillisForMillis(
+        subMinuteSchedules = subMinuteSchedules.map { (seconds, ts) -> (seconds * 1000L) to ts },
+        nowMillis = nowMillis
+    )
+
+    internal fun computeNextSubMinuteDelayMillisForMillis(
+        subMinuteSchedules: List<Pair<Long, Long>>,
+        nowMillis: Long
     ): Long? {
         var minDelay: Long? = null
-        for ((intervalSeconds, lastRenderedAt) in subMinuteSchedules) {
-            if (intervalSeconds !in 1 until 60) continue
-            val delayMs = if (intervalSeconds == 1) {
+        for ((intervalMillis, lastRenderedAt) in subMinuteSchedules) {
+            if (intervalMillis !in 1L until 60_000L) continue
+            val delayMs = if (intervalMillis == 1_000L) {
                 val nextSecondBoundary = ((nowMillis / 1000L) + 1L) * 1000L + 20L
-                (nextSecondBoundary - nowMillis).coerceIn(250L, 1200L)
+                (nextSecondBoundary - nowMillis).coerceIn(200L, 1200L)
             } else {
-                val intervalMs = intervalSeconds * 1000L
                 val nextDue = if (lastRenderedAt in 1L..nowMillis) {
-                    lastRenderedAt + intervalMs
+                    lastRenderedAt + intervalMillis
                 } else {
-                    nowMillis + intervalMs
+                    nowMillis + intervalMillis
                 }
-                (nextDue - nowMillis).coerceAtLeast(250L)
+                (nextDue - nowMillis).coerceAtLeast(150L)
             }
             if (minDelay == null || delayMs < minDelay) {
                 minDelay = delayMs
@@ -260,13 +288,13 @@ object WidgetBackgroundUpdateScheduler {
         for ((appWidgetId, localWidgetId) in bindings) {
             if (appWidgetId !in placedIds) continue
             val widget = widgetsById[localWidgetId] ?: continue
-            val intervalSeconds = widget.resolvedRefreshIntervalSeconds()
-            if (intervalSeconds > 0) {
+            val intervalMillis = widget.resolvedRefreshIntervalMillis()
+            if (intervalMillis > 0L) {
                 val lastRenderedAt = WidgetBindingStore.getLastRenderedAt(appContext, appWidgetId)
                 activeItems += ActiveScheduleItem(
                     appWidgetId = appWidgetId,
                     widget = widget,
-                    intervalSeconds = intervalSeconds,
+                    intervalMillis = intervalMillis,
                     lastRenderedAtMillis = lastRenderedAt
                 )
             }
@@ -302,9 +330,9 @@ object WidgetBackgroundUpdateScheduler {
         fromTickerLoop: Boolean
     ) {
         val hasAnyActive = activeItems.isNotEmpty()
-        val hasMinuteWidget = activeItems.any { it.intervalSeconds == 60 }
-        val subMinuteItems = activeItems.filter { it.intervalSeconds in 1 until 60 }
-        latestSubMinuteSchedules = subMinuteItems.map { it.intervalSeconds to it.lastRenderedAtMillis }
+        val hasMinuteWidget = activeItems.any { it.intervalMillis == 60_000L }
+        val subMinuteItems = activeItems.filter { it.intervalMillis in 1L until 60_000L }
+        latestSubMinuteSchedules = subMinuteItems.map { it.intervalMillis to it.lastRenderedAtMillis }
 
         syncDynamicReceiver(
             appContext = appContext,
@@ -337,12 +365,12 @@ object WidgetBackgroundUpdateScheduler {
         subMinuteItems: List<ActiveScheduleItem>,
         fromTickerLoop: Boolean
     ) {
-        val minSeconds = subMinuteItems.minOfOrNull { it.intervalSeconds } ?: 0
-        val shouldRun = minSeconds > 0 && isDeviceInteractive(appContext)
+        val minMillis = subMinuteItems.minOfOrNull { it.intervalMillis } ?: 0L
+        val shouldRun = minMillis > 0L && isDeviceInteractive(appContext)
 
         synchronized(tickerLock) {
             if (!shouldRun) {
-                tickerMinSeconds = 0
+                tickerMinMillis = 0L
                 if (!fromTickerLoop) {
                     subMinuteTickerJob?.cancel()
                     subMinuteTickerJob = null
@@ -352,20 +380,20 @@ object WidgetBackgroundUpdateScheduler {
 
             val currentJob = subMinuteTickerJob
             if (currentJob != null && currentJob.isActive) {
-                if (fromTickerLoop || minSeconds >= tickerMinSeconds) {
-                    tickerMinSeconds = minSeconds
+                if (fromTickerLoop || minMillis >= tickerMinMillis) {
+                    tickerMinMillis = minMillis
                     return
                 }
                 currentJob.cancel()
             }
 
-            tickerMinSeconds = minSeconds
+            tickerMinMillis = minMillis
             subMinuteTickerJob = schedulerScope.launch {
                 try {
                     while (isActive && isDeviceInteractive(appContext)) {
                         val schedules = latestSubMinuteSchedules
                         if (schedules.isEmpty()) break
-                        val waitMs = computeNextSubMinuteDelayMillis(
+                        val waitMs = computeNextSubMinuteDelayMillisForMillis(
                             subMinuteSchedules = schedules,
                             nowMillis = System.currentTimeMillis()
                         ) ?: break
@@ -383,7 +411,7 @@ object WidgetBackgroundUpdateScheduler {
                     synchronized(tickerLock) {
                         if (subMinuteTickerJob === coroutineContext[Job]) {
                             subMinuteTickerJob = null
-                            tickerMinSeconds = 0
+                            tickerMinMillis = 0L
                         }
                     }
                 }
@@ -393,7 +421,7 @@ object WidgetBackgroundUpdateScheduler {
 
     private fun stopSubMinuteTicker() {
         synchronized(tickerLock) {
-            tickerMinSeconds = 0
+            tickerMinMillis = 0L
             subMinuteTickerJob?.cancel()
             subMinuteTickerJob = null
         }
@@ -492,8 +520,8 @@ object WidgetBackgroundUpdateScheduler {
             return
         }
 
-        val nextTriggerMillis = computeNextTriggerMillisForSeconds(
-            activeSchedules = activeItems.map { it.intervalSeconds to it.lastRenderedAtMillis },
+        val nextTriggerMillis = computeNextTriggerMillisForMillis(
+            activeSchedules = activeItems.map { it.intervalMillis to it.lastRenderedAtMillis },
             nowMillis = nowMillis
         ) ?: return
 

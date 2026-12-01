@@ -490,7 +490,7 @@ private fun WidgetGalleryCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val preset = widget.resolvedSizePreset()
-    val refreshSeconds = widget.resolvedRefreshIntervalSeconds()
+    val refreshMillis = widget.resolvedRefreshIntervalMillis()
     val htmlDoc = remember(
         widget.htmlCode,
         widget.cssCode,
@@ -547,7 +547,7 @@ private fun WidgetGalleryCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (refreshSeconds > 0) {
+                    if (refreshMillis > 0L) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -560,12 +560,12 @@ private fun WidgetGalleryCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Автообновление: ${WidgetRefreshInterval.formatLabel(refreshSeconds)}",
+                                    contentDescription = "Автообновление: ${WidgetRefreshInterval.formatLabel(refreshMillis)}",
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = WidgetRefreshInterval.formatShortLabel(refreshSeconds),
+                                    text = WidgetRefreshInterval.formatShortLabel(refreshMillis),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )

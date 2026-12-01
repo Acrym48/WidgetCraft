@@ -116,7 +116,7 @@ fun StudioScreen(
     onCssChange: (String) -> Unit,
     onJsChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
-    onRefreshIntervalSecondsChange: (Int) -> Unit,
+    onRefreshIntervalMillisChange: (Long) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
     onTabSelected: (StudioCodeTab) -> Unit,
@@ -275,7 +275,7 @@ fun StudioScreen(
                     onCssChange = onCssChange,
                     onJsChange = onJsChange,
                     onSizePresetChange = onSizePresetChange,
-                    onRefreshIntervalSecondsChange = onRefreshIntervalSecondsChange,
+                    onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                     onMaterialTokensChange = onMaterialTokensChange,
                     onFavoriteChange = onFavoriteChange,
                     onTabSelected = onTabSelected,
@@ -332,7 +332,7 @@ fun StudioScreen(
                     onCssChange = onCssChange,
                     onJsChange = onJsChange,
                     onSizePresetChange = onSizePresetChange,
-                    onRefreshIntervalSecondsChange = onRefreshIntervalSecondsChange,
+                    onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                     onMaterialTokensChange = onMaterialTokensChange,
                     onFavoriteChange = onFavoriteChange,
                     onTabSelected = onTabSelected,
@@ -775,7 +775,7 @@ private fun CodeEditorPanel(
     onCssChange: (String) -> Unit,
     onJsChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
-    onRefreshIntervalSecondsChange: (Int) -> Unit,
+    onRefreshIntervalMillisChange: (Long) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
     onTabSelected: (StudioCodeTab) -> Unit,
@@ -851,7 +851,7 @@ private fun CodeEditorPanel(
                         onTitleChange = onTitleChange,
                         onDescriptionChange = onDescriptionChange,
                         onSizePresetChange = onSizePresetChange,
-                        onRefreshIntervalSecondsChange = onRefreshIntervalSecondsChange,
+                        onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                         onMaterialTokensChange = onMaterialTokensChange,
                         onFavoriteChange = onFavoriteChange,
                         onExportWcr = onExportWcr,
@@ -974,7 +974,7 @@ private fun WidgetSettingsPane(
     onTitleChange: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
-    onRefreshIntervalSecondsChange: (Int) -> Unit,
+    onRefreshIntervalMillisChange: (Long) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
     onExportWcr: () -> Unit,
@@ -1025,24 +1025,28 @@ private fun WidgetSettingsPane(
             }
         }
 
-        val isCustomRefresh = remember(editorState.refreshIntervalSeconds) {
-            editorState.refreshIntervalSeconds > 0 &&
-                WidgetRefreshInterval.findPresetOrNull(editorState.refreshIntervalSeconds) == null
+        val isCustomRefresh = remember(editorState.refreshIntervalMillis) {
+            editorState.refreshIntervalMillis > 0L &&
+                WidgetRefreshInterval.findPresetOrNull(editorState.refreshIntervalMillis) == null
         }
         var customRefreshExpanded by remember(editorState.editingWidgetId) {
             mutableStateOf(isCustomRefresh)
         }
         var customSecondsInput by remember(editorState.editingWidgetId) {
             mutableStateOf(
-                if (isCustomRefresh) editorState.refreshIntervalSeconds.toString() else ""
+                if (isCustomRefresh) {
+                    WidgetRefreshInterval.formatSecondsValue(editorState.refreshIntervalMillis)
+                } else {
+                    ""
+                }
             )
         }
-        LaunchedEffect(isCustomRefresh, editorState.refreshIntervalSeconds) {
+        LaunchedEffect(isCustomRefresh, editorState.refreshIntervalMillis) {
             if (isCustomRefresh) {
                 customRefreshExpanded = true
-                val targetStr = editorState.refreshIntervalSeconds.toString()
-                if (customSecondsInput.toIntOrNull() != editorState.refreshIntervalSeconds) {
-                    customSecondsInput = targetStr
+                val parsedCurrent = WidgetRefreshInterval.parseSecondsInputToMillis(customSecondsInput)
+                if (parsedCurrent != editorState.refreshIntervalMillis) {
+                    customSecondsInput = WidgetRefreshInterval.formatSecondsValue(editorState.refreshIntervalMillis)
                 }
             }
         }
@@ -1055,13 +1059,13 @@ private fun WidgetSettingsPane(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(WidgetRefreshInterval.entries) { interval ->
                     FilterChip(
-                        selected = !customRefreshExpanded && editorState.refreshIntervalSeconds == interval.seconds,
+                        selected = !customRefreshExpanded && editorState.refreshIntervalMillis == interval.millis,
                         onClick = {
                             customRefreshExpanded = false
-                            onRefreshIntervalSecondsChange(interval.seconds)
+                            onRefreshIntervalMillisChange(interval.millis)
                         },
                         label = { Text(interval.label) },
-                        modifier = Modifier.testTag("settings_refresh_${interval.seconds}")
+                        modifier = Modifier.testTag("settings_refresh_${interval.millis}")
                     )
                 }
                 item {
@@ -1069,11 +1073,11 @@ private fun WidgetSettingsPane(
                         selected = customRefreshExpanded || isCustomRefresh,
                         onClick = {
                             customRefreshExpanded = true
-                            val currentSec = editorState.refreshIntervalSeconds
-                            val initialSec = if (currentSec > 0) currentSec else 3
-                            customSecondsInput = initialSec.toString()
-                            if (currentSec <= 0) {
-                                onRefreshIntervalSecondsChange(initialSec)
+                            val currentMs = editorState.refreshIntervalMillis
+                            val initialMs = if (currentMs >= WidgetRefreshInterval.MIN_CUSTOM_MILLIS) currentMs else 500L
+                            customSecondsInput = WidgetRefreshInterval.formatSecondsValue(initialMs)
+                            if (currentMs < WidgetRefreshInterval.MIN_CUSTOM_MILLIS) {
+                                onRefreshIntervalMillisChange(initialMs)
                             }
                         },
                         label = { Text("Своё (сек)") },
@@ -1082,25 +1086,40 @@ private fun WidgetSettingsPane(
                 }
             }
             if (customRefreshExpanded || isCustomRefresh) {
+                val parsedInputMillis = WidgetRefreshInterval.parseSecondsInputToMillis(customSecondsInput)
+                val showMinWarning = customSecondsInput.isNotBlank() && parsedInputMillis == null
                 OutlinedTextField(
                     value = customSecondsInput,
                     onValueChange = { raw ->
-                        val digits = raw.filter { it.isDigit() }.take(4)
-                        customSecondsInput = digits
-                        val parsed = digits.toIntOrNull()
-                        if (parsed != null && parsed >= 1) {
-                            onRefreshIntervalSecondsChange(
-                                parsed.coerceAtMost(WidgetRefreshInterval.MAX_CUSTOM_SECONDS)
-                            )
+                        val sanitized = buildString {
+                            var hasDot = false
+                            for (ch in raw.take(8)) {
+                                if (ch.isDigit()) {
+                                    append(ch)
+                                } else if ((ch == '.' || ch == ',') && !hasDot) {
+                                    append('.')
+                                    hasDot = true
+                                }
+                            }
+                        }
+                        customSecondsInput = sanitized
+                        val parsedMs = WidgetRefreshInterval.parseSecondsInputToMillis(sanitized)
+                        if (parsedMs != null) {
+                            onRefreshIntervalMillisChange(parsedMs)
                         }
                     },
-                    label = { Text("Интервал в секундах (1–${WidgetRefreshInterval.MAX_CUSTOM_SECONDS})") },
+                    label = { Text("Интервал в секундах (0.5–${WidgetRefreshInterval.MAX_CUSTOM_SECONDS})") },
                     suffix = { Text("сек") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = showMinWarning,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     supportingText = {
                         Text(
-                            "Текущее значение: ${WidgetRefreshInterval.formatLabel(editorState.refreshIntervalSeconds)}"
+                            if (showMinWarning) {
+                                "Минимум 0.5 сек · сейчас: ${WidgetRefreshInterval.formatLabel(editorState.refreshIntervalMillis)}"
+                            } else {
+                                "Текущее значение: ${WidgetRefreshInterval.formatLabel(editorState.refreshIntervalMillis)}"
+                            }
                         )
                     },
                     shape = RoundedCornerShape(18.dp),
@@ -1110,7 +1129,7 @@ private fun WidgetSettingsPane(
                 )
             }
             Text(
-                text = "Секундные интервалы работают при включённом экране. Для часов и живых виджетов задайте в JS window.onWidgetUpdate = fn.",
+                text = "Интервалы от 0.5 сек работают при включённом экране. Для часов и живых виджетов задайте в JS window.onWidgetUpdate = fn.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

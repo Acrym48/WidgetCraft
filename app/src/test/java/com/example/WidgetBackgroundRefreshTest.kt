@@ -22,12 +22,19 @@ class WidgetBackgroundRefreshTest {
         assertEquals(WidgetRefreshInterval.EVERY_30_MINUTES, WidgetRefreshInterval.fromMinutes(30))
         assertEquals(WidgetRefreshInterval.EVERY_HOUR, WidgetRefreshInterval.fromMinutes(60))
 
+        assertEquals(WidgetRefreshInterval.EVERY_HALF_SECOND, WidgetRefreshInterval.fromMillis(500L))
         assertEquals(WidgetRefreshInterval.EVERY_1_SECOND, WidgetRefreshInterval.fromSeconds(1))
         assertEquals(WidgetRefreshInterval.EVERY_5_SECONDS, WidgetRefreshInterval.fromSeconds(5))
         assertEquals(WidgetRefreshInterval.EVERY_10_SECONDS, WidgetRefreshInterval.fromSeconds(10))
         assertEquals(WidgetRefreshInterval.EVERY_30_SECONDS, WidgetRefreshInterval.fromSeconds(30))
         assertEquals(12, WidgetRefreshInterval.resolveSeconds(12, 0))
         assertEquals(900, WidgetRefreshInterval.resolveSeconds(0, 15))
+        assertEquals(500L, WidgetRefreshInterval.parseSecondsInputToMillis("0.5"))
+        assertEquals(500L, WidgetRefreshInterval.parseSecondsInputToMillis("0,5"))
+        assertEquals(1500L, WidgetRefreshInterval.parseSecondsInputToMillis("1.5"))
+        assertNull(WidgetRefreshInterval.parseSecondsInputToMillis("0.4"))
+        assertEquals("0.5 сек", WidgetRefreshInterval.formatLabel(500L))
+        assertEquals("1.5 с", WidgetRefreshInterval.formatShortLabel(1500L))
         assertEquals("12 сек", WidgetRefreshInterval.formatLabel(12))
         assertEquals("12 с", WidgetRefreshInterval.formatShortLabel(12))
     }
@@ -55,6 +62,21 @@ class WidgetBackgroundRefreshTest {
                 intervalSeconds = 1,
                 lastRenderedAtMillis = secStart + 800L,
                 nowMillis = secStart + 1_050L
+            )
+        )
+
+        assertFalse(
+            WidgetBackgroundUpdateScheduler.isWidgetDueForRefresh(
+                intervalMillis = 500L,
+                lastRenderedAtMillis = secStart,
+                nowMillis = secStart + 250L
+            )
+        )
+        assertTrue(
+            WidgetBackgroundUpdateScheduler.isWidgetDueForRefresh(
+                intervalMillis = 500L,
+                lastRenderedAtMillis = secStart,
+                nowMillis = secStart + 500L
             )
         )
 
@@ -175,5 +197,12 @@ class WidgetBackgroundRefreshTest {
         )
         assertNotNull(subDelay)
         assertEquals(620L, subDelay!!)
+
+        val halfSecondDelay = WidgetBackgroundUpdateScheduler.computeNextSubMinuteDelayMillisForMillis(
+            subMinuteSchedules = listOf(500L to now, 1_000L to now),
+            nowMillis = now + 200L
+        )
+        assertNotNull(halfSecondDelay)
+        assertEquals(300L, halfSecondDelay!!)
     }
 }

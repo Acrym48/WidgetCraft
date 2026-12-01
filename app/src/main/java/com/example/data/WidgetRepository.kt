@@ -30,6 +30,7 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         useMaterialTokens: Boolean,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
         refreshIntervalSeconds: Int = refreshInterval.seconds,
+        refreshIntervalMillis: Long = refreshInterval.millis,
         createdAtMillis: Long? = null
     ): Result<Long> = try {
         val cleanTitle = title.trim()
@@ -49,7 +50,10 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         }
         val now = System.currentTimeMillis()
         val resolvedCreatedAt = createdAtMillis?.takeIf { it > 0L } ?: now
-        val safeRefreshSeconds = refreshIntervalSeconds.coerceIn(0, WidgetRefreshInterval.MAX_CUSTOM_SECONDS)
+        val safeRefreshMillis = WidgetRefreshInterval.resolveMillis(
+            millis = refreshIntervalMillis,
+            legacySeconds = refreshIntervalSeconds
+        )
         val id = widgetDao.insert(
             WidgetEntity(
                 title = cleanTitle,
@@ -60,8 +64,9 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
                 sizePreset = sizePreset.rawValue,
                 favorite = favorite,
                 useMaterialTokens = useMaterialTokens,
-                refreshIntervalMinutes = safeRefreshSeconds / 60,
-                refreshIntervalSeconds = safeRefreshSeconds,
+                refreshIntervalMinutes = (safeRefreshMillis / 60_000L).toInt(),
+                refreshIntervalSeconds = (safeRefreshMillis / 1000L).toInt(),
+                refreshIntervalMillis = safeRefreshMillis,
                 createdAtMillis = resolvedCreatedAt,
                 updatedAtMillis = now
             )
@@ -84,7 +89,8 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         favorite: Boolean,
         useMaterialTokens: Boolean,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
-        refreshIntervalSeconds: Int = refreshInterval.seconds
+        refreshIntervalSeconds: Int = refreshInterval.seconds,
+        refreshIntervalMillis: Long = refreshInterval.millis
     ): Result<Unit> = try {
         require(widgetId > 0L) { "Некорректный ID виджета" }
         val cleanTitle = title.trim()
@@ -104,7 +110,10 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         }
         val existing = widgetDao.getById(widgetId)
         val createdAt = existing?.createdAtMillis ?: System.currentTimeMillis()
-        val safeRefreshSeconds = refreshIntervalSeconds.coerceIn(0, WidgetRefreshInterval.MAX_CUSTOM_SECONDS)
+        val safeRefreshMillis = WidgetRefreshInterval.resolveMillis(
+            millis = refreshIntervalMillis,
+            legacySeconds = refreshIntervalSeconds
+        )
         widgetDao.update(
             WidgetEntity(
                 id = widgetId,
@@ -116,8 +125,9 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
                 sizePreset = sizePreset.rawValue,
                 favorite = favorite,
                 useMaterialTokens = useMaterialTokens,
-                refreshIntervalMinutes = safeRefreshSeconds / 60,
-                refreshIntervalSeconds = safeRefreshSeconds,
+                refreshIntervalMinutes = (safeRefreshMillis / 60_000L).toInt(),
+                refreshIntervalSeconds = (safeRefreshMillis / 1000L).toInt(),
+                refreshIntervalMillis = safeRefreshMillis,
                 createdAtMillis = createdAt,
                 updatedAtMillis = System.currentTimeMillis()
             )
@@ -161,6 +171,7 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         useMaterialTokens = useMaterialTokens,
         refreshIntervalMinutes = refreshIntervalMinutes,
         refreshIntervalSeconds = resolvedRefreshIntervalSeconds(),
+        refreshIntervalMillis = resolvedRefreshIntervalMillis(),
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
     )
