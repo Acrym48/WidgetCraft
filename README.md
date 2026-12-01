@@ -101,13 +101,14 @@ keytool -genkeypair -v \
 
 ## GitHub Actions CI/CD
 
-В репозитории настроен workflow [`.github/workflows/android.yml`](.github/workflows/android.yml), который запускается при `push`, `pull_request` и вручную (`workflow_dispatch`):
+В репозитории настроен workflow [`.github/workflows/android.yml`](.github/workflows/android.yml), который запускается при `push` в `main`/`master` или тегах `v*`, при `pull_request` и вручную (`workflow_dispatch`):
 
 1. Устанавливает **JDK 21**, **Android SDK** и **Gradle 9.3.1**.
 2. Декодирует `debug.keystore.base64` в `debug.keystore` (или автоматически создаёт `debug.keystore` через `keytool`, если файл отсутствует в репозитории).
 3. Запускает unit-тесты (`:app:testDebugUnitTest`).
 4. Собирает **Debug APK** (`:app:assembleDebug`) и загружает его в Artifacts (`WidgetCraft-debug-apk`).
 5. Если в **Settings → Secrets and variables → Actions** добавлены секреты `KEYSTORE_BASE64`, `STORE_PASSWORD` и `KEY_PASSWORD`, дополнительно собирает подписанный **Release APK** (`WidgetCraft-release-apk`).
+6. При `push`, теге `v*` и ручном запуске автоматически публикует **GitHub Release** с прикреплённым APK-файлом и списком изменений (использует подписанный release APK при наличии секретов или debug APK по умолчанию).
 
 Чтобы подготовить `KEYSTORE_BASE64` из файла `.jks`:
 
