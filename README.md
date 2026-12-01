@@ -48,10 +48,22 @@
 
 ### 1. Подготовка `debug.keystore`
 
-Если файла `debug.keystore` нет в корне репозитория, декодируйте его из `debug.keystore.base64`:
+Если файла `debug.keystore` нет в корне репозитория, декодируйте его из `debug.keystore.base64` или создайте новый:
 
 ```bash
 base64 -d debug.keystore.base64 > debug.keystore
+```
+
+Если `debug.keystore.base64` отсутствует в репозитории:
+
+```bash
+keytool -genkeypair -v \
+  -keystore debug.keystore \
+  -storepass android \
+  -alias androiddebugkey \
+  -keypass android \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=Android Debug,O=Android,C=US"
 ```
 
 ### 2. Сборка Debug APK и запуск тестов
@@ -92,7 +104,7 @@ keytool -genkeypair -v \
 В репозитории настроен workflow [`.github/workflows/android.yml`](.github/workflows/android.yml), который запускается при `push`, `pull_request` и вручную (`workflow_dispatch`):
 
 1. Устанавливает **JDK 21**, **Android SDK** и **Gradle 9.3.1**.
-2. Декодирует `debug.keystore.base64` в `debug.keystore`.
+2. Декодирует `debug.keystore.base64` в `debug.keystore` (или автоматически создаёт `debug.keystore` через `keytool`, если файл отсутствует в репозитории).
 3. Запускает unit-тесты (`:app:testDebugUnitTest`).
 4. Собирает **Debug APK** (`:app:assembleDebug`) и загружает его в Artifacts (`WidgetCraft-debug-apk`).
 5. Если в **Settings → Secrets and variables → Actions** добавлены секреты `KEYSTORE_BASE64`, `STORE_PASSWORD` и `KEY_PASSWORD`, дополнительно собирает подписанный **Release APK** (`WidgetCraft-release-apk`).
