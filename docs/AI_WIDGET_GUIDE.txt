@@ -1,0 +1,251 @@
+================================================================================
+WIDGETCRAFT — РУКОВОДСТВО И СПЕЦИФИКАЦИЯ ДЛЯ ИИ ПО СОЗДАНИЮ ВИДЖЕТОВ
+================================================================================
+
+Этот файл предназначен для передачи ИИ-ассистенту (ChatGPT, Claude, Gemini,
+локальным LLM) в качестве контекста/системной инструкции при генерации кода
+виджетов для Android-приложения WidgetCraft.
+
+--------------------------------------------------------------------------------
+1. КАК УСТРОЕН ВИДЖЕТ В WIDGETCRAFT
+--------------------------------------------------------------------------------
+Каждый виджет состоит из четырёх вкладок кода + настроек:
+- HTML (index.html)  — разметка внутри <body> (без <!DOCTYPE>, <html>, <head>, <body>).
+- CSS  (style.css)   — стили для WebView с поддержкой Material You токенов --md-*.
+- JS   (script.js)   — клиентская логика, обработчики нажатий и window.onWidgetUpdate().
+- PHP  (index.php)   — необязательный серверный препроцессор (выполняется локально
+                       в песочнице перед генерацией HTML).
+
+Опции виджета:
+- Размер (sizePreset):
+  * "1x1"  (~110x110dp, соотношение 1:1)
+  * "2x2"  (~190x190dp, соотношение 1:1)
+  * "4x2"  (~336x172dp, соотношение ~1.85:1 — широкий виджет)
+  * "4x4"  (~336x336dp, соотношение 1:1)
+  * "free" (произвольный размер лаунчера)
+- Использовать токены Material You (--md-*): true / false
+- Интервал фонового обновления: 0 (выкл.) или 500 мс (0.5 сек) .. 3600000 мс (1 час)
+- Индивидуальный фон, прозрачность (0.0..1.0), тень (0..24dp), переопределение
+  палитры и безопасный вывод PHP (phpAutoescape: true/false).
+
+--------------------------------------------------------------------------------
+2. ЖЁСТКИЕ ОГРАНИЧЕНИЯ БЕЗОПАСНОСТИ (CSP И ПЕСОЧНИЦА)
+--------------------------------------------------------------------------------
+В итоговый HTML-документ автоматически вставляется строгий Content-Security-Policy:
+  default-src 'none';
+  script-src 'unsafe-inline';
+  style-src 'unsafe-inline';
+  img-src data: blob:;
+  font-src data:;
+  connect-src 'none';
+  object-src 'none';
+  base-uri 'none';
+  form-action 'none';
+
+ЧТО НЕЛЬЗЯ ИСПОЛЬЗОВАТЬ (ИНАЧЕ ВИДЖЕТ НЕ БУДЕТ РАБОТАТЬ):
+1. НЕЛЬЗЯ делать сетевые запросы (fetch, XMLHttpRequest, WebSocket, axios).
+2. НЕЛЬЗЯ подключать внешние CSS, JS, шрифты или картинки по http/https
+   (например, Google Fonts <link>, CDN-скрипты, внешние <img>).
+3. Используйте ТОЛЬКО встроенный SVG (<svg>), data: URI, локальные canvas/CSS,
+   системные шрифты (`system-ui, -apple-system, sans-serif`) и встроенные токены.
+4. HTML-код пишется как содержимое <body>; <html>/<head>/<body> уже создаются
+   движком WidgetCraft.
+
+--------------------------------------------------------------------------------
+3. ВЁРСТКА, АДАПТИВНОСТЬ И ТОКЕНЫ MATERIAL YOU (--md-*)
+--------------------------------------------------------------------------------
+Базовые стили документа уже задают:
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%;
+               background: transparent; overflow: hidden; user-select: none; }
+
+Рекомендации по вёрстке:
+- Корневой контейнер (например, .widget-card) делайте width: 100%; height: 100%;
+  со скруглением border-radius: 24px..28px и overflow: hidden.
+- Для адаптивности под 1x1, 2x2, 4x2, 4x4 используйте clamp() + vmin/vw/vh/cq*,
+  не фиксируйте жесткие px-размеры, чтобы контент не обрезался на узких сетках.
+- Учитывайте системный масштаб шрифта пользователя через токен --md-text-scale:
+  пример: font-size: calc(clamp(12px, 5vmin, 16px) * var(--md-text-scale, 1));
+- Для иконок и графики используйте четкий inline SVG (вектор выглядит идеально
+  на 4x2 и 4x4 без лесенок).
+
+Доступные CSS-токены Material You (определены в :root):
+  Цвета акцентов:
+    --md-primary
+    --md-on-primary
+    --md-primary-container
+    --md-on-primary-container
+    --md-secondary
+    --md-on-secondary
+    --md-secondary-container
+    --md-on-secondary-container
+    --md-tertiary
+    --md-on-tertiary
+    --md-tertiary-container
+    --md-on-tertiary-container
+  Поверхности и фон:
+    --md-background
+    --md-on-background
+    --md-surface
+    --md-surface-container-lowest
+    --md-surface-container-low
+    --md-surface-container
+    --md-surface-container-high
+    --md-surface-container-highest
+    --md-on-surface
+    --md-on-surface-variant
+  Границы и ошибки:
+    --md-outline
+    --md-outline-variant
+    --md-error
+    --md-on-error
+    --md-error-container
+  Масштаб текста:
+    --md-text-scale   (число, например 1.00, 1.15, 0.85)
+
+--------------------------------------------------------------------------------
+4. JS-МОСТ window.WidgetCraft И ЖИЗНЕННЫЙ ЦИКЛ НА РАБОЧЕМ СТОЛЕ
+--------------------------------------------------------------------------------
+На рабочем столе Android виджет рендерится в скрытом WebView в снимок (Bitmap)
+и передаётся лаунчеру. Чтобы виджет был живым, используйте API WidgetCraft:
+
+4.1. Методы window.WidgetCraft:
+- window.WidgetCraft.refresh()
+    Принудительно перерисовывает снимок виджета на главном экране.
+- window.WidgetCraft.openApp(screen)
+    Открывает приложение WidgetCraft. Допустимые экраны:
+    "widgets", "studio", "templates".
+- window.WidgetCraft.getTheme() -> Object
+    Возвращает объект: { palette, isDark, textScale, primary, onPrimary,
+    primaryContainer, secondary, tertiary, surface, surfaceContainer,
+    onSurface, outline }.
+- window.WidgetCraft.getDevice() -> Object
+    Возвращает объект: { platform: "android", sdkInt, width, height, density,
+    fontScale, widgetSize, isDark }.
+- window.WidgetCraft.postMessage(key, value)
+    Сохраняет ключ/значение в постоянное состояние виджета (доступно в
+    window.__WIDGET_STATE__, localStorage['wc_state_' + key], а также передаётся
+    в PHP через $_WIDGET_STATE при следующем полном рендере).
+
+4.2. Фоновое обновление (часы, таймеры, счётчики):
+ВАЖНО: Для виджетов с автообновлением ОБЯЗАТЕЛЬНО определяйте функцию:
+  window.onWidgetUpdate = function() {
+    // Обновите DOM (время, прогресс, стрелки часов и т.д.)
+  };
+Почему это важно:
+- При наличии window.onWidgetUpdate() движок НЕ перезагружает всю страницу
+  заново на каждом тике, а мгновенно вызывает onWidgetUpdate() и снимает кадр.
+- Внутри WebView также работает MutationObserver (автоперерисовка при изменении
+  DOM после завершения анимации/инициализации).
+- Если использовать только setInterval без window.onWidgetUpdate(), ОС Android
+  в фоне усыпляет таймеры detached WebView, либо движку придётся перезагружать
+  документ целиком.
+- Для частых тиков (0.5 сек, 1 сек, 5 сек) обновления идут, пока экран включён;
+  при выключенном экране/Doze Android откладывает фоновые будильники.
+
+4.3. Нажатия и жесты на рабочем столе:
+- Кликабельные элементы должны быть достаточно крупными (не мельче ~36–44dp)
+  и иметь семантические теги или классы:
+  button, a, input, select, textarea, label, [role="button"], [onclick],
+  .btn, .k, .key, .chip, .card.
+  (На главном экране тап проецируется через сетку 4x6, поэтому слишком мелкие
+  иконки без .btn/button труднее нажать!)
+- Поддерживаются три типа жестов: "tap", "double_tap", "long_press".
+  Можно слушать:
+  1) element.addEventListener('click', ...) — обычный тап;
+  2) element.addEventListener('dblclick', ...) — двойной тап;
+  3) element.addEventListener('contextmenu', ...) или 'longpress' — долгое нажатие;
+  4) element.addEventListener('widgetcraft:gesture', (e) => {
+       // e.detail: { type: 'tap'|'double_tap'|'long_press', x, y, normX, normY, target }
+     });
+  5) window.onWidgetGesture = function(type, detail) { ... };
+
+4.4. Сохранение состояния между перезапусками:
+- Через JS:
+  const initial = (window.__WIDGET_STATE__ && window.__WIDGET_STATE__.count) || 0;
+  window.WidgetCraft.postMessage('count', String(nextCount));
+- Также доступен window.localStorage.
+
+--------------------------------------------------------------------------------
+5. ВСТРОЕННЫЙ ЛОКАЛЬНЫЙ PHP-ДВИЖОК
+--------------------------------------------------------------------------------
+WidgetCraft выполняет PHP-код локально на устройстве перед рендером HTML.
+Можно писать PHP:
+- На отдельной вкладке PHP (код выполняется первым, затем подставляется HTML),
+- Либо прямо внутри HTML через теги <?php ... ?> и <?= $var ?>.
+
+5.1. Специальные переменные окружения PHP:
+- $_WIDGET['title']  — название виджета
+- $_WIDGET['size']   — размер ("1x1", "2x2", "4x2", "4x4", "free")
+- $_WIDGET['engine'] — идентификатор движка
+- $_WIDGET_STATE     — ассоциативный массив сохраняемого состояния виджета!
+  Если изменить $_WIDGET_STATE['counter'] = ...; — новое значение сохранится
+  в SharedPreferences и будет передано в JS (window.__WIDGET_STATE__).
+
+5.2. Автоэкранирование:
+- По умолчанию включён phpAutoescape = true: короткий вывод <?= $expr ?>
+  автоматически экранирует HTML (защита от XSS). echo выводит сырую строку.
+
+5.3. Поддерживаемые конструкции языка:
+- Переменные ($x), массивы ([] и array()), ассоциативные массивы (['k' => 'v'])
+- Операторы: +, -, *, /, %, ., ??, ?:, <=>, ==, ===, !=, !==, <, >, <=, >=, &&, ||
+- Условия: if / elseif / else, switch / case / default, match (...) { ... }
+- Циклы: for, foreach ($arr as $k => $v), while, do-while, break, continue
+- Функции, замыкания (function($x) use ($y) {}), стрелочные функции fn($x) => ...
+- Исключения: try / catch / finally / throw
+- Безопасные заглушки include / require (внешние файлы в песочнице не грузятся)
+
+5.4. Поддерживаемые встроенные функции PHP:
+- Дата/время: time, microtime, date, date_default_timezone_set,
+  date_default_timezone_get, mktime, strtotime
+- Строки и RegExp: strlen, mb_strlen, substr, mb_substr, strpos, str_contains,
+  str_starts_with, str_ends_with, str_replace, str_ireplace, strtolower,
+  mb_strtolower, strtoupper, mb_strtoupper, ucfirst, trim, ltrim, rtrim,
+  explode, implode, join, str_repeat, str_pad, sprintf, number_format,
+  htmlspecialchars, htmlentities, nl2br, strip_tags, preg_match, preg_replace,
+  preg_split (включая PREG_SPLIT_NO_EMPTY)
+- Математика: abs, round, ceil, floor, min, max, pow, sqrt, sin, cos, tan,
+  deg2rad, rad2deg, pi, fmod, intdiv, rand, mt_rand
+- Массивы: count, sizeof, in_array, array_key_exists, array_keys, array_values,
+  array_reverse, array_merge, array_slice, array_sum, array_map, array_filter,
+  array_reduce, array_search, array_unique, array_flip, array_diff,
+  array_intersect, sort, rsort, asort, arsort, ksort, krsort, array_push,
+  array_pop, array_shift, array_unshift, range
+- Типы и кодирование: intval, floatval, doubleval, strval, boolval, is_array,
+  is_string, is_int, is_float, is_bool, is_null, is_numeric, isset, empty, unset,
+  json_encode (JSON_PRETTY_PRINT, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES,
+  JSON_NUMERIC_CHECK), json_decode, base64_encode, base64_decode, urlencode,
+  urldecode, md5, sha1, define, error_log, print_r, var_dump
+
+ОГРАНИЧЕНИЕ: Классы/ООП, работа с ФС (fopen/file_get_contents), сеть (curl) и
+eval/exec в PHP-песочнице намеренно отключены из соображений безопасности.
+
+--------------------------------------------------------------------------------
+6. ФОРМАТ ЭКСПОРТА .wcr (АРХИВ ВИДЖЕТА / КОЛЛЕКЦИИ)
+--------------------------------------------------------------------------------
+Файл .wcr — это обычный ZIP-архив:
+- formatVersion = 1 (одиночный виджет):
+  manifest.json + index.html + style.css + script.js + (опционально) index.php
+- formatVersion = 2 (коллекция виджетов):
+  manifest.json (kind: "collection", widgets: [...]) + подпапки с файлами.
+
+--------------------------------------------------------------------------------
+7. ГОТОВЫЙ ШАБЛОН ПРОМПТА ДЛЯ ПЕРЕДАЧИ ИИ
+--------------------------------------------------------------------------------
+Скопируйте текст ниже и вставьте в чат с ИИ перед вашим запросом:
+
+--- НАЧАЛО ПРОМПТА ---
+Создай виджет для Android-приложения WidgetCraft.
+Выдай отдельно 4 блока кода: HTML (только содержимое <body>), CSS, JS и (если нужен) PHP.
+Соблюдай правила WidgetCraft:
+1. Строгий CSP: никаких внешних URL, fetch, CDN, Google Fonts и внешних картинок. Вся графика — CSS и inline SVG.
+2. Адаптивная вёрстка под выбранный размер (1x1 / 2x2 / 4x2 / 4x4): корневой блок width: 100%; height: 100%, скругление border-radius: 26px, используй clamp() и vmin, учитывай var(--md-text-scale, 1).
+3. Используй CSS-переменные Material You: --md-primary, --md-on-primary, --md-primary-container, --md-on-primary-container, --md-surface-container, --md-on-surface, --md-on-surface-variant, --md-outline-variant и др.
+4. Если виджет обновляется по времени/таймеру, обязательно реализуй window.onWidgetUpdate = function() { ... }.
+5. Для сохранения состояния между тиками и запусками используй window.WidgetCraft.postMessage(key, value) и window.__WIDGET_STATE__.
+6. Для кнопок используй тег <button> или класс .btn крупного размера (минимум ~40px) с обработчиком click.
+7. Если используется PHP, применяй только встроенные функции процедурного PHP и $_WIDGET / $_WIDGET_STATE (без классов, файлов и сети).
+
+Задача виджета: [ОПИШИТЕ ЖЕЛАЕМЫЙ ВИДЖЕТ И ЕГО РАЗМЕР, НАПРИМЕР 4x2]
+--- КОНЕЦ ПРОМПТА ---
+================================================================================

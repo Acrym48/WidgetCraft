@@ -92,9 +92,15 @@ object HtmlWidgetSnapshotRenderer {
             isDarkTheme = isDarkTheme
         )
         val density = context.resources.displayMetrics.density
-        val (widthPx, heightPx) = HeadlessWidgetRuntimePool.resolvePixelSize(
+        val (renderWidthPx, renderHeightPx) = HeadlessWidgetRuntimePool.resolveWebViewRenderSize(
             sizePreset = sizePreset,
+            cellWidthDp = 0,
+            cellHeightDp = 0,
             density = density
+        )
+        val (widthPx, heightPx) = HeadlessWidgetRuntimePool.clampBitmapDimensions(
+            rawWidth = renderWidthPx.toFloat(),
+            rawHeight = renderHeightPx.toFloat()
         )
 
         val bridge = WidgetCraftBridge(
@@ -110,8 +116,8 @@ object HtmlWidgetSnapshotRenderer {
             },
             deviceJsonProvider = {
                 WidgetCraftBridge.buildDeviceJson(
-                    widthPx = widthPx,
-                    heightPx = heightPx,
+                    widthPx = renderWidthPx,
+                    heightPx = renderHeightPx,
                     density = density,
                     fontScale = textScale,
                     widgetSize = sizePreset.rawValue,
@@ -120,9 +126,19 @@ object HtmlWidgetSnapshotRenderer {
             }
         )
 
-        val bitmap = withTimeoutOrNull(4500L) {
-            renderHtmlToBitmapOnMain(context, htmlDoc, widthPx, heightPx, bridge)
+        val rawBitmap = withTimeoutOrNull(4500L) {
+            renderHtmlToBitmapOnMain(context, htmlDoc, renderWidthPx, renderHeightPx, bridge)
         } ?: return Result.failure(IllegalStateException("Не удалось отрендерить превью виджета"))
+
+        val bitmap = if (widthPx != renderWidthPx || heightPx != renderHeightPx) {
+            val scaled = Bitmap.createScaledBitmap(rawBitmap, widthPx, heightPx, true)
+            if (scaled !== rawBitmap) {
+                rawBitmap.recycle()
+            }
+            scaled
+        } else {
+            rawBitmap
+        }
 
         return withContext(Dispatchers.IO) {
             runCatching {

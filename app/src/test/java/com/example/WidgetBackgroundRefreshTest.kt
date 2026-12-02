@@ -2,7 +2,9 @@ package com.example
 
 import com.example.model.WidgetGestureType
 import com.example.model.WidgetRefreshInterval
+import com.example.model.WidgetSizePreset
 import com.example.model.WidgetTemplates
+import com.example.widget.HeadlessWidgetRuntimePool
 import com.example.widget.WidgetBackgroundUpdateScheduler
 import com.example.widget.WidgetBindingStore
 import com.example.widget.WidgetCraftAppWidgetProvider
@@ -265,5 +267,29 @@ class WidgetBackgroundRefreshTest {
             y = 0.85f
         )
         assertEquals(WidgetGestureType.TAP, farSecondTap)
+    }
+
+    @Test
+    fun `4x2 widget snapshot size scales above 480px while staying within safe Binder byte budget`() {
+        val (w, h) = HeadlessWidgetRuntimePool.resolvePixelSize(
+            sizePreset = WidgetSizePreset.FOUR_BY_TWO,
+            cellWidthDp = 330,
+            cellHeightDp = 170,
+            density = 3.0f
+        )
+        assertTrue("Expected crisp 4x2 width >= 640px, got $w", w >= 640)
+        assertTrue("Expected crisp 4x2 height >= 320px, got $h", h >= 320)
+        assertTrue("Expected safe Binder budget <= 905_000 bytes, got ${w * h * 4}", w * h * 4L <= 905_000L)
+    }
+
+    @Test
+    fun `computeNextSubMinuteDelayMillisForMillis advances cleanly when near 1s boundary`() {
+        val base = 1_700_000_040_000L
+        val delayNearBoundary = WidgetBackgroundUpdateScheduler.computeNextSubMinuteDelayMillisForMillis(
+            subMinuteSchedules = listOf(1_000L to base),
+            nowMillis = base + 960L // only 60ms before base+1020
+        )
+        assertNotNull(delayNearBoundary)
+        assertTrue("Expected delay >= 200ms to avoid skipped frame, got $delayNearBoundary", delayNearBoundary!! >= 200L)
     }
 }

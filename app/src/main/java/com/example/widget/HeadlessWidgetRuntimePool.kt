@@ -64,7 +64,7 @@ object HeadlessWidgetRuntimePool {
     private val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val visualRequestSeq = AtomicLong(1L)
 
-    fun resolvePixelSize(
+    internal fun resolvePixelSize(
         sizePreset: WidgetSizePreset,
         cellWidthDp: Int = 0,
         cellHeightDp: Int = 0,
@@ -75,20 +75,27 @@ object HeadlessWidgetRuntimePool {
             (cellWidthDp * safeDensity) to (cellHeightDp * safeDensity)
         } else {
             when (sizePreset) {
-                WidgetSizePreset.ONE_BY_ONE -> 320f to 320f
-                WidgetSizePreset.TWO_BY_TWO -> 460f to 460f
-                WidgetSizePreset.FOUR_BY_TWO -> 560f to 300f
-                WidgetSizePreset.FOUR_BY_FOUR -> 460f to 460f
-                WidgetSizePreset.FREE -> 520f to 340f
+                WidgetSizePreset.ONE_BY_ONE -> (110f * safeDensity) to (110f * safeDensity)
+                WidgetSizePreset.TWO_BY_TWO -> (190f * safeDensity) to (190f * safeDensity)
+                WidgetSizePreset.FOUR_BY_TWO -> (336f * safeDensity) to (172f * safeDensity)
+                WidgetSizePreset.FOUR_BY_FOUR -> (336f * safeDensity) to (336f * safeDensity)
+                WidgetSizePreset.FREE -> (260f * safeDensity) to (180f * safeDensity)
             }
         }
-        val maxDim = 480f
-        val longest = maxOf(rawW, rawH).coerceAtLeast(1f)
-        val scaleDown = if (longest > maxDim) maxDim / longest else 1f
-        var w = kotlin.math.round(rawW * scaleDown).toInt().coerceAtLeast(140)
-        var h = kotlin.math.round(rawH * scaleDown).toInt().coerceAtLeast(140)
+        return clampBitmapDimensions(rawW, rawH)
+    }
 
-        val maxBytes = 900_000f
+    internal fun clampBitmapDimensions(
+        rawWidth: Float,
+        rawHeight: Float,
+        maxDim: Float = 1080f,
+        maxBytes: Float = 900_000f
+    ): Pair<Int, Int> {
+        val longest = maxOf(rawWidth, rawHeight).coerceAtLeast(1f)
+        val scaleDown = if (longest > maxDim) maxDim / longest else 1f
+        var w = kotlin.math.round(rawWidth * scaleDown).toInt().coerceAtLeast(140)
+        var h = kotlin.math.round(rawHeight * scaleDown).toInt().coerceAtLeast(140)
+
         val currentBytes = w.toFloat() * h.toFloat() * 4f
         if (currentBytes > maxBytes) {
             val memScale = kotlin.math.sqrt(maxBytes / currentBytes)
@@ -98,7 +105,7 @@ object HeadlessWidgetRuntimePool {
         return w to h
     }
 
-    private fun resolveWebViewRenderSize(
+    internal fun resolveWebViewRenderSize(
         sizePreset: WidgetSizePreset,
         cellWidthDp: Int,
         cellHeightDp: Int,
@@ -109,10 +116,10 @@ object HeadlessWidgetRuntimePool {
             (cellWidthDp * safeDensity) to (cellHeightDp * safeDensity)
         } else {
             when (sizePreset) {
-                WidgetSizePreset.ONE_BY_ONE -> (100f * safeDensity) to (100f * safeDensity)
-                WidgetSizePreset.TWO_BY_TWO -> (180f * safeDensity) to (180f * safeDensity)
-                WidgetSizePreset.FOUR_BY_TWO -> (330f * safeDensity) to (170f * safeDensity)
-                WidgetSizePreset.FOUR_BY_FOUR -> (330f * safeDensity) to (330f * safeDensity)
+                WidgetSizePreset.ONE_BY_ONE -> (110f * safeDensity) to (110f * safeDensity)
+                WidgetSizePreset.TWO_BY_TWO -> (190f * safeDensity) to (190f * safeDensity)
+                WidgetSizePreset.FOUR_BY_TWO -> (336f * safeDensity) to (172f * safeDensity)
+                WidgetSizePreset.FOUR_BY_FOUR -> (336f * safeDensity) to (336f * safeDensity)
                 WidgetSizePreset.FREE -> (260f * safeDensity) to (180f * safeDensity)
             }
         }
@@ -234,32 +241,51 @@ object HeadlessWidgetRuntimePool {
         entry.isRendering = true
 
         try {
+            var waitForVisualState = !wasReused
             if (forceTickOrReload && wasReused) {
                 val tickOutcome = withContext(Dispatchers.Main.immediate) {
                     evaluateWidgetUpdateHookOnMain(entry.webView)
                 }
                 if (tickOutcome == "hook") {
-                    delay(35L)
+                    delay(24L)
+                    waitForVisualState = false
                 } else {
-                    val reloaded = ensureLoadedEntry(
-                        appContext = appContext,
-                        appWidgetId = appWidgetId,
-                        localWidgetId = widget.id,
+                    val reloaded = reloadEntryDocumentOnMain(
+                        entry = entry,
                         htmlDocument = htmlDoc,
                         signature = signature,
                         widthPx = widthPx,
                         heightPx = heightPx,
                         themeJson = themeJson,
-                        deviceJson = deviceJson,
-                        forceReload = true
-                    ) ?: return Result.failure(IllegalStateException("Не удалось обновить WebView"))
-                    entry = reloaded.first
-                    entry.isRendering = true
+                        deviceJson = deviceJson
+                    )
+                    if (!reloaded) {
+                        val recreated = ensureLoadedEntry(
+                            appContext = appContext,
+                            appWidgetId = appWidgetId,
+                            localWidgetId = widget.id,
+                            htmlDocument = htmlDoc,
+                            signature = signature,
+                            widthPx = widthPx,
+                            heightPx = heightPx,
+                            themeJson = themeJson,
+                            deviceJson = deviceJson,
+                            forceReload = true
+                        ) ?: return Result.failure(IllegalStateException("Не удалось обновить WebView"))
+                        entry = recreated.first
+                        entry.isRendering = true
+                    }
+                    waitForVisualState = true
                 }
             }
 
             val bitmap = withContext(Dispatchers.Main.immediate) {
-                captureBitmapOnMain(entry.webView, widthPx, heightPx)
+                captureBitmapOnMain(
+                    webView = entry.webView,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    waitForVisualState = waitForVisualState
+                )
             } ?: return Result.failure(IllegalStateException("Не удалось отрисовать виджет"))
 
             entry.lastCaptureAtMs = System.currentTimeMillis()
@@ -372,7 +398,12 @@ object HeadlessWidgetRuntimePool {
                 entry.isRendering = true
                 try {
                     val bitmap = withContext(Dispatchers.Main.immediate) {
-                        captureBitmapOnMain(entry.webView, entry.widthPx, entry.heightPx)
+                        captureBitmapOnMain(
+                            webView = entry.webView,
+                            widthPx = entry.widthPx,
+                            heightPx = entry.heightPx,
+                            waitForVisualState = false
+                        )
                     } ?: return@withLock
                     entry.lastCaptureAtMs = System.currentTimeMillis()
                     didSave = saveInstanceBitmap(appContext, appWidgetId, bitmap).isSuccess
@@ -595,6 +626,55 @@ object HeadlessWidgetRuntimePool {
         return@withContext entry to false
     }
 
+    private suspend fun reloadEntryDocumentOnMain(
+        entry: RuntimeEntry,
+        htmlDocument: String,
+        signature: Int,
+        widthPx: Int,
+        heightPx: Int,
+        themeJson: String,
+        deviceJson: String
+    ): Boolean = withContext(Dispatchers.Main.immediate) {
+        entry.contentSignature = signature
+        entry.themeJson = themeJson
+        entry.deviceJson = deviceJson
+        if (entry.widthPx != widthPx || entry.heightPx != heightPx) {
+            entry.widthPx = widthPx
+            entry.heightPx = heightPx
+            entry.webView.layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+        }
+        val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+        entry.webView.measure(wSpec, hSpec)
+        entry.webView.layout(0, 0, widthPx, heightPx)
+
+        withTimeoutOrNull(2500L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                val done = AtomicBoolean(false)
+                val handler = Handler(Looper.getMainLooper())
+                entry.webView.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        handler.postDelayed({
+                            if (done.compareAndSet(false, true) && cont.isActive) {
+                                cont.resume(true)
+                            }
+                        }, 110L)
+                    }
+                }
+                cont.invokeOnCancellation {
+                    handler.removeCallbacksAndMessages(null)
+                }
+                entry.webView.loadDataWithBaseURL(
+                    "https://widgetcraft.local/",
+                    htmlDocument,
+                    "text/html",
+                    "UTF-8",
+                    null
+                )
+            }
+        } ?: false
+    }
+
     private suspend fun evaluateWidgetUpdateHookOnMain(webView: WebView): String? {
         val script = """
             (function() {
@@ -607,7 +687,7 @@ object HeadlessWidgetRuntimePool {
               return 'reload';
             })();
         """.trimIndent()
-        val raw = withTimeoutOrNull(800L) {
+        val raw = withTimeoutOrNull(650L) {
             suspendCancellableCoroutine<String?> { cont ->
                 webView.evaluateJavascript(script) { value ->
                     if (cont.isActive) cont.resume(value)
@@ -620,11 +700,13 @@ object HeadlessWidgetRuntimePool {
     private suspend fun captureBitmapOnMain(
         webView: WebView,
         widthPx: Int,
-        heightPx: Int
+        heightPx: Int,
+        waitForVisualState: Boolean = true
     ): Bitmap? {
         val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
         val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
-        withTimeoutOrNull(400L) {
+        val visualTimeoutMs = if (waitForVisualState) 180L else 45L
+        withTimeoutOrNull(visualTimeoutMs) {
             suspendCancellableCoroutine<Unit> { cont ->
                 val done = AtomicBoolean(false)
                 webView.postVisualStateCallback(
@@ -646,22 +728,7 @@ object HeadlessWidgetRuntimePool {
             val canvas = Canvas(rawBitmap)
             webView.draw(canvas)
 
-            val maxDim = 480f
-            val maxBytes = 900_000f
-            val longest = maxOf(widthPx, heightPx).toFloat()
-            var outW = widthPx
-            var outH = heightPx
-            if (longest > maxDim) {
-                val s = maxDim / longest
-                outW = kotlin.math.round(outW * s).toInt().coerceAtLeast(120)
-                outH = kotlin.math.round(outH * s).toInt().coerceAtLeast(120)
-            }
-            val estBytes = outW.toFloat() * outH.toFloat() * 4f
-            if (estBytes > maxBytes) {
-                val memScale = kotlin.math.sqrt(maxBytes / estBytes)
-                outW = kotlin.math.round(outW * memScale).toInt().coerceAtLeast(120)
-                outH = kotlin.math.round(outH * memScale).toInt().coerceAtLeast(120)
-            }
+            val (outW, outH) = clampBitmapDimensions(widthPx.toFloat(), heightPx.toFloat())
             if (outW != widthPx || outH != heightPx) {
                 val scaled = Bitmap.createScaledBitmap(rawBitmap, outW, outH, true)
                 if (scaled !== rawBitmap) {
@@ -713,7 +780,12 @@ object HeadlessWidgetRuntimePool {
             }
         }
 
-        delay(90L)
-        return captureBitmapOnMain(webView, widthPx, heightPx)
+        delay(75L)
+        return captureBitmapOnMain(
+            webView = webView,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            waitForVisualState = false
+        )
     }
 }

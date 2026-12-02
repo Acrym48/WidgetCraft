@@ -6,9 +6,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
+import android.os.TransactionTooLargeException
 import android.os.UserManager
 import android.util.SizeF
 import android.view.View
@@ -21,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
@@ -130,12 +133,19 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                     intent.action == Intent.ACTION_BOOT_COMPLETED ||
                     intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
                 val pendingResult = goAsync()
+                val appContext = context.applicationContext
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        WidgetBackgroundUpdateScheduler.refreshDueWidgets(
-                            context = context.applicationContext,
-                            forceAllActive = forceAll
-                        )
+                        val completed = withTimeoutOrNull(8_000L) {
+                            WidgetBackgroundUpdateScheduler.refreshDueWidgets(
+                                context = appContext,
+                                forceAllActive = forceAll
+                            )
+                            true
+                        }
+                        if (completed == null) {
+                            runCatching { WidgetBackgroundUpdateScheduler.syncSchedule(appContext) }
+                        }
                     } finally {
                         pendingResult.finish()
                     }
@@ -151,18 +161,20 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
     ) {
         if (appWidgetIds.isEmpty() || !isUserUnlocked(context)) return
         val pendingResult = goAsync()
+        val appContext = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val appContext = context.applicationContext
-                appWidgetIds.forEach { appWidgetId ->
-                    updateAppWidgetSuspend(
-                        context = appContext,
-                        appWidgetManager = appWidgetManager,
-                        appWidgetId = appWidgetId,
-                        forceRerender = true
-                    )
+                withTimeoutOrNull(8_000L) {
+                    appWidgetIds.forEach { appWidgetId ->
+                        updateAppWidgetSuspend(
+                            context = appContext,
+                            appWidgetManager = appWidgetManager,
+                            appWidgetId = appWidgetId,
+                            forceRerender = true
+                        )
+                    }
                 }
-                WidgetBackgroundUpdateScheduler.syncSchedule(appContext)
+                runCatching { WidgetBackgroundUpdateScheduler.syncSchedule(appContext) }
             } finally {
                 pendingResult.finish()
             }
@@ -452,7 +464,19 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            appWidgetManager.updateAppWidget(appWidgetId, views)
+            try {
+                appWidgetManager.updateAppWidget(appWidgetId, views)
+            } catch (err: RuntimeException) {
+                val isBinderOrBitmapLimit = err.cause is TransactionTooLargeException ||
+                    err is IllegalArgumentException
+                if (bitmap != null && isBinderOrBitmapLimit) {
+                    val fallbackW = (bitmap.width * 0.72f).roundToInt().coerceAtLeast(120)
+                    val fallbackH = (bitmap.height * 0.72f).roundToInt().coerceAtLeast(120)
+                    val scaledDown = Bitmap.createScaledBitmap(bitmap, fallbackW, fallbackH, true)
+                    views.setImageViewBitmap(R.id.widget_snapshot_image, scaledDown)
+                    runCatching { appWidgetManager.updateAppWidget(appWidgetId, views) }
+                }
+            }
         }
     }
 }

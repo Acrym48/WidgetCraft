@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.local.AppDatabase
 import com.example.data.local.WidgetEntity
 import com.example.model.WidgetRefreshInterval
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Coordinates background snapshot refreshes for home screen widgets.
@@ -78,19 +80,22 @@ object WidgetBackgroundUpdateScheduler {
 
     suspend fun syncSchedule(context: Context) {
         val appContext = context.applicationContext
-        val activeItems = loadAndPruneActiveSchedules(appContext)
-        updateSchedulingMechanisms(
-            appContext = appContext,
-            activeItems = activeItems,
-            nowMillis = System.currentTimeMillis(),
-            fromTickerLoop = false
-        )
+        refreshMutex.withLock {
+            val activeItems = loadAndPruneActiveSchedules(appContext)
+            updateSchedulingMechanisms(
+                appContext = appContext,
+                activeItems = activeItems,
+                nowMillis = System.currentTimeMillis(),
+                fromTickerLoop = false
+            )
+        }
     }
 
     suspend fun refreshDueWidgets(
         context: Context,
         forceAllActive: Boolean = false,
-        fromTickerLoop: Boolean = false
+        fromTickerLoop: Boolean = false,
+        assumeInteractive: Boolean = false
     ) {
         val appContext = context.applicationContext
         refreshMutex.withLock {
@@ -101,7 +106,8 @@ object WidgetBackgroundUpdateScheduler {
                     appContext = appContext,
                     activeItems = emptyList(),
                     nowMillis = now,
-                    fromTickerLoop = fromTickerLoop
+                    fromTickerLoop = fromTickerLoop,
+                    assumeInteractive = assumeInteractive
                 )
                 return
             }
@@ -118,12 +124,14 @@ object WidgetBackgroundUpdateScheduler {
                     )
                 ) {
                     runCatching {
-                        WidgetCraftAppWidgetProvider.updateAppWidgetSuspend(
-                            context = appContext,
-                            appWidgetManager = appWidgetManager,
-                            appWidgetId = item.appWidgetId,
-                            forceRerender = true
-                        )
+                        withTimeoutOrNull(4_500L) {
+                            WidgetCraftAppWidgetProvider.updateAppWidgetSuspend(
+                                context = appContext,
+                                appWidgetManager = appWidgetManager,
+                                appWidgetId = item.appWidgetId,
+                                forceRerender = true
+                            )
+                        }
                     }
                     updatedTimes[item.appWidgetId] = WidgetBindingStore.getLastRenderedAt(
                         appContext,
@@ -140,7 +148,8 @@ object WidgetBackgroundUpdateScheduler {
                 appContext = appContext,
                 activeItems = refreshedItems,
                 nowMillis = System.currentTimeMillis(),
-                fromTickerLoop = fromTickerLoop
+                fromTickerLoop = fromTickerLoop,
+                assumeInteractive = assumeInteractive
             )
         }
     }
@@ -264,14 +273,23 @@ object WidgetBackgroundUpdateScheduler {
             if (intervalMillis !in 1L until 60_000L) continue
             val delayMs = if (intervalMillis == 1_000L) {
                 val nextSecondBoundary = ((nowMillis / 1000L) + 1L) * 1000L + 20L
-                (nextSecondBoundary - nowMillis).coerceIn(200L, 1200L)
+                val rawDelay = nextSecondBoundary - nowMillis
+                if (rawDelay < 80L) {
+                    (rawDelay + 1000L).coerceIn(200L, 1200L)
+                } else {
+                    rawDelay.coerceIn(120L, 1200L)
+                }
             } else {
                 val nextDue = if (lastRenderedAt in 1L..nowMillis) {
-                    lastRenderedAt + intervalMillis
+                    var target = lastRenderedAt + intervalMillis
+                    while (target <= nowMillis) {
+                        target += intervalMillis
+                    }
+                    target
                 } else {
                     nowMillis + intervalMillis
                 }
-                (nextDue - nowMillis).coerceAtLeast(150L)
+                (nextDue - nowMillis).coerceAtLeast(80L)
             }
             if (minDelay == null || delayMs < minDelay) {
                 minDelay = delayMs
@@ -338,22 +356,24 @@ object WidgetBackgroundUpdateScheduler {
         appContext: Context,
         activeItems: List<ActiveScheduleItem>,
         nowMillis: Long,
-        fromTickerLoop: Boolean
+        fromTickerLoop: Boolean,
+        assumeInteractive: Boolean = false
     ) {
         val hasAnyActive = activeItems.isNotEmpty()
-        val hasMinuteWidget = activeItems.any { it.intervalMillis == 60_000L }
+        val hasMinuteOrLongerWidget = activeItems.any { it.intervalMillis >= 60_000L }
         val subMinuteItems = activeItems.filter { it.intervalMillis in 1L until 60_000L }
         latestSubMinuteSchedules = subMinuteItems.map { it.intervalMillis to it.lastRenderedAtMillis }
 
         syncDynamicReceiver(
             appContext = appContext,
             enable = hasAnyActive,
-            includeTimeTick = hasMinuteWidget
+            includeTimeTick = hasMinuteOrLongerWidget
         )
         syncSubMinuteTicker(
             appContext = appContext,
             subMinuteItems = subMinuteItems,
-            fromTickerLoop = fromTickerLoop
+            fromTickerLoop = fromTickerLoop,
+            assumeInteractive = assumeInteractive
         )
         syncInexactAlarm(
             appContext = appContext,
@@ -374,10 +394,12 @@ object WidgetBackgroundUpdateScheduler {
     private fun syncSubMinuteTicker(
         appContext: Context,
         subMinuteItems: List<ActiveScheduleItem>,
-        fromTickerLoop: Boolean
+        fromTickerLoop: Boolean,
+        assumeInteractive: Boolean = false
     ) {
         val minMillis = subMinuteItems.minOfOrNull { it.intervalMillis } ?: 0L
-        val shouldRun = minMillis > 0L && isDeviceInteractive(appContext)
+        val interactiveNow = assumeInteractive || isDeviceInteractive(appContext)
+        val shouldRun = minMillis > 0L && interactiveNow
 
         synchronized(tickerLock) {
             if (!shouldRun) {
@@ -401,7 +423,7 @@ object WidgetBackgroundUpdateScheduler {
             tickerMinMillis = minMillis
             subMinuteTickerJob = schedulerScope.launch {
                 try {
-                    while (isActive && isDeviceInteractive(appContext)) {
+                    while (isActive && (assumeInteractive || isDeviceInteractive(appContext))) {
                         val schedules = latestSubMinuteSchedules
                         if (schedules.isEmpty()) break
                         val waitMs = computeNextSubMinuteDelayMillisForMillis(
@@ -412,11 +434,17 @@ object WidgetBackgroundUpdateScheduler {
                         if (!isActive || !isDeviceInteractive(appContext) || latestSubMinuteSchedules.isEmpty()) {
                             break
                         }
-                        refreshDueWidgets(
-                            context = appContext,
-                            forceAllActive = false,
-                            fromTickerLoop = true
-                        )
+                        try {
+                            refreshDueWidgets(
+                                context = appContext,
+                                forceAllActive = false,
+                                fromTickerLoop = true
+                            )
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Throwable) {
+                            // Keep ticker loop alive across transient WebView/IO failures
+                        }
                     }
                 } finally {
                     synchronized(tickerLock) {
@@ -482,11 +510,21 @@ object WidgetBackgroundUpdateScheduler {
                         return
                     }
                     val forceAll = action == Intent.ACTION_TIME_CHANGED ||
-                        action == Intent.ACTION_TIMEZONE_CHANGED
+                        action == Intent.ACTION_TIMEZONE_CHANGED ||
+                        action == Intent.ACTION_SCREEN_ON ||
+                        action == Intent.ACTION_USER_PRESENT
+                    val wakingScreen = action == Intent.ACTION_SCREEN_ON ||
+                        action == Intent.ACTION_USER_PRESENT
                     val pendingResult = goAsync()
                     schedulerScope.launch {
                         try {
-                            refreshDueWidgets(appContext, forceAllActive = forceAll)
+                            withTimeoutOrNull(8_000L) {
+                                refreshDueWidgets(
+                                    context = appContext,
+                                    forceAllActive = forceAll,
+                                    assumeInteractive = wakingScreen
+                                )
+                            }
                         } finally {
                             pendingResult.finish()
                         }
@@ -542,9 +580,13 @@ object WidgetBackgroundUpdateScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        // AlarmManager.RTC intentionally avoids waking the CPU during Doze; the system batches
-        // delivery to maintenance windows when idle and delivers near-schedule when interactive.
-        alarmManager.set(AlarmManager.RTC, nextTriggerMillis, pendingIntent)
+        // AlarmManager.RTC intentionally avoids waking the CPU during Doze while
+        // setAndAllowWhileIdle improves delivery consistency without requiring exact-alarm permissions.
+        runCatching {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC, nextTriggerMillis, pendingIntent)
+        }.onFailure {
+            runCatching { alarmManager.set(AlarmManager.RTC, nextTriggerMillis, pendingIntent) }
+        }
     }
 
     private fun syncPeriodicJob(
