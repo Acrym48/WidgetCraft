@@ -4,10 +4,13 @@ import com.example.model.WidgetGestureType
 import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetSizePreset
 import com.example.model.WidgetTemplates
+import com.example.widget.AdaptiveGridProfile
 import com.example.widget.HeadlessWidgetRuntimePool
 import com.example.widget.WidgetBackgroundUpdateScheduler
 import com.example.widget.WidgetBindingStore
 import com.example.widget.WidgetCraftAppWidgetProvider
+import com.example.widget.WidgetTouchLayoutPlanner
+import com.example.widget.WidgetTouchTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -291,5 +294,65 @@ class WidgetBackgroundRefreshTest {
         )
         assertNotNull(delayNearBoundary)
         assertTrue("Expected delay >= 200ms to avoid skipped frame, got $delayNearBoundary", delayNearBoundary!! >= 200L)
+    }
+
+    @Test
+    fun `selectAdaptiveGridProfile picks aspect-aware fallback grid for 1x1 4x2 4x4 and tall widgets`() {
+        assertEquals(
+            AdaptiveGridProfile.COMPACT_3X3,
+            WidgetTouchLayoutPlanner.selectAdaptiveGridProfile(110, 110, 1.0f)
+        )
+        assertEquals(
+            AdaptiveGridProfile.WIDE_8X4,
+            WidgetTouchLayoutPlanner.selectAdaptiveGridProfile(336, 172, 1.95f)
+        )
+        assertEquals(
+            AdaptiveGridProfile.SQUARE_5X5,
+            WidgetTouchLayoutPlanner.selectAdaptiveGridProfile(336, 336, 1.0f)
+        )
+        assertEquals(
+            AdaptiveGridProfile.TALL_4X6,
+            WidgetTouchLayoutPlanner.selectAdaptiveGridProfile(180, 320, 0.56f)
+        )
+    }
+
+    @Test
+    fun `planHotspotBoxes aligns DOM buttons to fitCenter bounds and prevents tiny siblings from overlapping`() {
+        val targets = listOf(
+            WidgetTouchTarget(0.70f, 0.10f, 0.76f, 0.22f, 0.73f, 0.16f, "Тон 1"),
+            WidgetTouchTarget(0.79f, 0.10f, 0.85f, 0.22f, 0.82f, 0.16f, "Тон 2"),
+            WidgetTouchTarget(0.88f, 0.10f, 0.94f, 0.22f, 0.91f, 0.16f, "Тон 3")
+        )
+        val boxes = WidgetTouchLayoutPlanner.planHotspotBoxes(
+            targets = targets,
+            hostWidthPx = 900,
+            hostHeightPx = 450,
+            density = 3.0f,
+            renderedAspectRatio = 2.0f
+        )
+        assertEquals(3, boxes.size)
+        val sortedByLeft = boxes.sortedBy { it.padLeft }
+        for (i in 0 until sortedByLeft.size - 1) {
+            val curRightEdge = 900 - sortedByLeft[i].padRight
+            val nextLeftEdge = sortedByLeft[i + 1].padLeft
+            assertTrue(
+                "Adjacent dot hotspots should not cross each other: $curRightEdge <= $nextLeftEdge",
+                curRightEdge <= nextLeftEdge + 1
+            )
+        }
+    }
+
+    @Test
+    fun `parseTouchTargetsJson and serializeTouchTargetsJson round-trip cleanly`() {
+        val input = listOf(
+            WidgetTouchTarget(0.1f, 0.2f, 0.4f, 0.5f, 0.25f, 0.35f, "+250 мл"),
+            WidgetTouchTarget(0.6f, 0.2f, 0.9f, 0.5f, 0.75f, 0.35f, "Сброс")
+        )
+        val json = WidgetTouchLayoutPlanner.serializeTouchTargetsJson(input)
+        val parsed = WidgetTouchLayoutPlanner.parseTouchTargetsJson(json)
+        assertEquals(2, parsed.size)
+        assertEquals("+250 мл", parsed[0].label)
+        assertEquals(0.25f, parsed[0].centerNormX, 0.001f)
+        assertEquals("Сброс", parsed[1].label)
     }
 }

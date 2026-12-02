@@ -314,7 +314,7 @@ $safeJs
           var px = nx * w;
           var py = ny * h;
           var el = document.elementFromPoint(px, py);
-          var selector = 'button, a, input, select, textarea, label, [role="button"], [onclick], .btn, .k, .key, .chip, .card';
+          var selector = 'button, a, input, select, textarea, label, [role="button"], [onclick], [data-wc-action], [data-wc-tap], .btn, .k, .key, .chip, .card';
           var target = el ? el.closest(selector) : null;
           if (!target) {
             var all = Array.from(document.querySelectorAll(selector));
@@ -326,7 +326,7 @@ $safeJs
               var cx = Math.max(r.left, Math.min(px, r.right));
               var cy = Math.max(r.top, Math.min(py, r.bottom));
               var d = Math.hypot(px - cx, py - cy);
-              if (d < bestDist && d <= Math.min(w, h) * 0.08) {
+              if (d < bestDist && d <= Math.min(w, h) * 0.10) {
                 bestDist = d;
                 best = all[i];
               }
@@ -335,19 +335,26 @@ $safeJs
           }
           var detail = { type: gestureType || 'tap', x: px, y: py, normX: nx, normY: ny, target: target };
           var evtTarget = target || document.body || window;
+          var gesturePrevented = false;
           try {
-            evtTarget.dispatchEvent(new CustomEvent('widgetcraft:gesture', { detail: detail, bubbles: true }));
+            gesturePrevented = !evtTarget.dispatchEvent(new CustomEvent('widgetcraft:gesture', { detail: detail, bubbles: true, cancelable: true }));
           } catch (e) {}
           try {
             if (typeof window.onWidgetGesture === 'function') {
-              window.onWidgetGesture(gestureType || 'tap', detail);
+              if (window.onWidgetGesture(gestureType || 'tap', detail) === true) {
+                gesturePrevented = true;
+              }
             }
           } catch (e) {}
           if (gestureType === 'double_tap') {
+            var dblPrevented = false;
+            var hasExplicitDblHandler = !!(target && typeof target.ondblclick === 'function');
             if (target) {
-              target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
+              dblPrevented = !target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
             }
-            return !!target;
+            if (gesturePrevented || dblPrevented || hasExplicitDblHandler) {
+              return !!target;
+            }
           }
           if (gestureType === 'long_press') {
             if (target) {
@@ -368,6 +375,66 @@ $safeJs
             }
           }
           return !!target;
+        };
+        window.__wcExtractTouchTargets = function(fallbackW, fallbackH) {
+          try {
+            var w = window.innerWidth || document.documentElement.clientWidth || fallbackW || 320;
+            var h = window.innerHeight || document.documentElement.clientHeight || fallbackH || 320;
+            if (w <= 0 || h <= 0) return '[]';
+            var primarySel = 'button, a[href], input, select, textarea, label, [role="button"], [onclick], [data-wc-action], [data-wc-tap], .btn, .k, .key, .chip';
+            var candidates = Array.from(document.querySelectorAll(primarySel));
+            if (candidates.length === 0) {
+              candidates = Array.from(document.querySelectorAll('.card'));
+            }
+            var visible = [];
+            for (var i = 0; i < candidates.length; i++) {
+              var el = candidates[i];
+              if (!el || el.disabled) continue;
+              var cs = window.getComputedStyle(el);
+              if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none' || parseFloat(cs.opacity) <= 0.02) continue;
+              var r = el.getBoundingClientRect();
+              if (!r || r.width < 4 || r.height < 4) continue;
+              if (r.right <= 0 || r.bottom <= 0 || r.left >= w || r.top >= h) continue;
+              visible.push({ el: el, r: r });
+            }
+            var leafTargets = visible.filter(function(item, idx) {
+              for (var j = 0; j < visible.length; j++) {
+                if (idx === j) continue;
+                var other = visible[j];
+                if (item.el.contains(other.el) && other.el !== item.el) {
+                  return false;
+                }
+              }
+              return true;
+            });
+            leafTargets.sort(function(a, b) {
+              var dy = a.r.top - b.r.top;
+              return Math.abs(dy) > 6 ? dy : (a.r.left - b.r.left);
+            });
+            var out = [];
+            for (var k = 0; k < leafTargets.length && out.length < 32; k++) {
+              var r = leafTargets[k].r;
+              var el = leafTargets[k].el;
+              var l = Math.max(0, Math.min(1, r.left / w));
+              var t = Math.max(0, Math.min(1, r.top / h));
+              var rn = Math.max(0, Math.min(1, r.right / w));
+              var bn = Math.max(0, Math.min(1, r.bottom / h));
+              if (rn - l <= 0.005 || bn - t <= 0.005) continue;
+              var rawLabel = (el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim();
+              out.push({
+                l: Number(l.toFixed(4)),
+                t: Number(t.toFixed(4)),
+                r: Number(rn.toFixed(4)),
+                b: Number(bn.toFixed(4)),
+                cx: Number(((l + rn) * 0.5).toFixed(4)),
+                cy: Number(((t + bn) * 0.5).toFixed(4)),
+                label: rawLabel.slice(0, 64)
+              });
+            }
+            return JSON.stringify(out);
+          } catch (e) {
+            return '[]';
+          }
         };
         $observerSnippet
         """.trimIndent()

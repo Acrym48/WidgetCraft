@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_hotspot_layer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <FrameLayout android:id="@+id/hotspot_wrap_0" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_0" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_1" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_1" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_2" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_2" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_3" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_3" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_4" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_4" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_5" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_5" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_6" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_6" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_7" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_7" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_8" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_8" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_9" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_9" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_10" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_10" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_11" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_11" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_12" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_12" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_13" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_13" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_14" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_14" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_15" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_15" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_16" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_16" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_17" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_17" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_18" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_18" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_19" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_19" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_20" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_20" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_21" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_21" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_22" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_22" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_23" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_23" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_24" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_24" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_25" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_25" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_26" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_26" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_27" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_27" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_28" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_28" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_29" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_29" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_30" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_30" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/hotspot_wrap_31" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <FrameLayout android:id="@+id/hotspot_btn_31" android:layout_width="match_parent" android:layout_height="match_parent" android:clickable="true" android:focusable="true" android:background="@drawable/widget_hotspot_ripple" />
+    </FrameLayout>
+</FrameLayout>

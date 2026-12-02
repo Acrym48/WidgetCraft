@@ -279,16 +279,26 @@ object HeadlessWidgetRuntimePool {
                 }
             }
 
-            val bitmap = withContext(Dispatchers.Main.immediate) {
-                captureBitmapOnMain(
+            val (bitmap, targets) = withContext(Dispatchers.Main.immediate) {
+                val bmp = captureBitmapOnMain(
                     webView = entry.webView,
                     widthPx = widthPx,
                     heightPx = heightPx,
                     waitForVisualState = waitForVisualState
                 )
-            } ?: return Result.failure(IllegalStateException("Не удалось отрисовать виджет"))
+                val extracted = if (bmp != null) {
+                    extractTouchTargetsOnMain(entry.webView, widthPx, heightPx)
+                } else {
+                    emptyList()
+                }
+                bmp to extracted
+            }
+            if (bitmap == null) {
+                return Result.failure(IllegalStateException("Не удалось отрисовать виджет"))
+            }
 
             entry.lastCaptureAtMs = System.currentTimeMillis()
+            WidgetBindingStore.saveTouchTargets(appContext, appWidgetId, widget.id, targets)
             return saveInstanceBitmap(appContext, appWidgetId, bitmap)
         } finally {
             entry.isRendering = false
@@ -363,18 +373,28 @@ object HeadlessWidgetRuntimePool {
 
         entry.isRendering = true
         try {
-            val bitmap = withContext(Dispatchers.Main.immediate) {
-                executeTapAndCaptureOnMain(
+            val (bitmap, targets) = withContext(Dispatchers.Main.immediate) {
+                val bmp = executeTapAndCaptureOnMain(
                     webView = entry.webView,
                     widthPx = widthPx,
                     heightPx = heightPx,
-                    normX = normX.coerceIn(0.02f, 0.98f),
-                    normY = normY.coerceIn(0.02f, 0.98f),
+                    normX = normX.coerceIn(0.01f, 0.99f),
+                    normY = normY.coerceIn(0.01f, 0.99f),
                     gestureType = gestureType
                 )
-            } ?: return Result.failure(IllegalStateException("Не удалось отрисовать обновление виджета"))
+                val extracted = if (bmp != null) {
+                    extractTouchTargetsOnMain(entry.webView, widthPx, heightPx)
+                } else {
+                    emptyList()
+                }
+                bmp to extracted
+            }
+            if (bitmap == null) {
+                return Result.failure(IllegalStateException("Не удалось отрисовать обновление виджета"))
+            }
 
             entry.lastCaptureAtMs = System.currentTimeMillis()
+            WidgetBindingStore.saveTouchTargets(appContext, appWidgetId, widget.id, targets)
             return saveInstanceBitmap(appContext, appWidgetId, bitmap)
         } finally {
             entry.isRendering = false
@@ -397,15 +417,23 @@ object HeadlessWidgetRuntimePool {
                 }
                 entry.isRendering = true
                 try {
-                    val bitmap = withContext(Dispatchers.Main.immediate) {
-                        captureBitmapOnMain(
+                    val (bitmap, targets) = withContext(Dispatchers.Main.immediate) {
+                        val bmp = captureBitmapOnMain(
                             webView = entry.webView,
                             widthPx = entry.widthPx,
                             heightPx = entry.heightPx,
                             waitForVisualState = false
                         )
-                    } ?: return@withLock
+                        val extracted = if (bmp != null) {
+                            extractTouchTargetsOnMain(entry.webView, entry.widthPx, entry.heightPx)
+                        } else {
+                            emptyList()
+                        }
+                        bmp to extracted
+                    }
+                    if (bitmap == null) return@withLock
                     entry.lastCaptureAtMs = System.currentTimeMillis()
+                    WidgetBindingStore.saveTouchTargets(appContext, appWidgetId, entry.localWidgetId, targets)
                     didSave = saveInstanceBitmap(appContext, appWidgetId, bitmap).isSuccess
                 } finally {
                     entry.isRendering = false
@@ -787,5 +815,22 @@ object HeadlessWidgetRuntimePool {
             heightPx = heightPx,
             waitForVisualState = false
         )
+    }
+
+    private suspend fun extractTouchTargetsOnMain(
+        webView: WebView,
+        widthPx: Int,
+        heightPx: Int
+    ): List<WidgetTouchTarget> {
+        val raw = withTimeoutOrNull(450L) {
+            suspendCancellableCoroutine<String?> { cont ->
+                webView.evaluateJavascript(
+                    "typeof window.__wcExtractTouchTargets === 'function' ? window.__wcExtractTouchTargets($widthPx, $heightPx) : '[]';"
+                ) { result ->
+                    if (cont.isActive) cont.resume(result)
+                }
+            }
+        }
+        return WidgetTouchLayoutPlanner.parseTouchTargetsJson(raw)
     }
 }

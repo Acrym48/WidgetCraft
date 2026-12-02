@@ -15,9 +15,11 @@ object WidgetBindingStore {
     private const val KEY_LAST_TAP_Y_PREFIX = "last_tap_y_"
     private const val KEY_PENDING_PIN_ID = "pending_pin_local_widget_id"
     private const val KEY_PENDING_PIN_TIME = "pending_pin_timestamp"
+    private const val KEY_TOUCH_TARGETS_INSTANCE_PREFIX = "touch_targets_instance_"
+    private const val KEY_TOUCH_TARGETS_WIDGET_PREFIX = "touch_targets_widget_"
     private const val PENDING_PIN_TTL_MS = 90_000L
-    private const val DOUBLE_TAP_WINDOW_MS = 420L
-    private const val DOUBLE_TAP_MAX_NORM_DISTANCE = 0.20f
+    private const val DOUBLE_TAP_WINDOW_MS = 280L
+    private const val DOUBLE_TAP_MAX_NORM_DISTANCE = 0.09f
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -125,9 +127,49 @@ object WidgetBindingStore {
             editor.remove("$KEY_LAST_TAP_TS_PREFIX$appWidgetId")
             editor.remove("$KEY_LAST_TAP_X_PREFIX$appWidgetId")
             editor.remove("$KEY_LAST_TAP_Y_PREFIX$appWidgetId")
+            editor.remove("$KEY_TOUCH_TARGETS_INSTANCE_PREFIX$appWidgetId")
             runCatching { instanceSnapshotFile(context, appWidgetId).delete() }
         }
         editor.apply()
+    }
+
+    fun saveTouchTargets(
+        context: Context,
+        appWidgetId: Int,
+        localWidgetId: Long,
+        targets: List<WidgetTouchTarget>
+    ) {
+        val json = WidgetTouchLayoutPlanner.serializeTouchTargetsJson(targets)
+        val editor = prefs(context).edit()
+        if (appWidgetId > 0) {
+            editor.putString("$KEY_TOUCH_TARGETS_INSTANCE_PREFIX$appWidgetId", json)
+        }
+        if (localWidgetId > 0L) {
+            editor.putString("$KEY_TOUCH_TARGETS_WIDGET_PREFIX$localWidgetId", json)
+        }
+        editor.apply()
+    }
+
+    fun getTouchTargets(
+        context: Context,
+        appWidgetId: Int,
+        localWidgetId: Long? = null
+    ): List<WidgetTouchTarget> {
+        val p = prefs(context)
+        val rawInstance = if (appWidgetId > 0) {
+            p.getString("$KEY_TOUCH_TARGETS_INSTANCE_PREFIX$appWidgetId", null)
+        } else {
+            null
+        }
+        if (!rawInstance.isNullOrBlank()) {
+            return WidgetTouchLayoutPlanner.parseTouchTargetsJson(rawInstance)
+        }
+        val rawWidget = if (localWidgetId != null && localWidgetId > 0L) {
+            p.getString("$KEY_TOUCH_TARGETS_WIDGET_PREFIX$localWidgetId", null)
+        } else {
+            null
+        }
+        return WidgetTouchLayoutPlanner.parseTouchTargetsJson(rawWidget)
     }
 
     fun getAppWidgetIdsForLocalWidget(context: Context, localWidgetId: Long): List<Int> {
