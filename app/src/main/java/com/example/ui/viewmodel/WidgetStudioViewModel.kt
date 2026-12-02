@@ -3,9 +3,15 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AiPreferencesRepository
 import com.example.data.AiWidgetService
+import com.example.data.GitHubReleaseInfo
+import com.example.data.GitHubUpdateChecker
 import com.example.data.ImportedWidgetArchive
+import com.example.data.UpdateCheckResult
+import com.example.data.UpdatePreferences
+import com.example.data.UpdatePreferencesRepository
 import com.example.data.WidgetRepository
 import com.example.model.AiProviderConfig
 import com.example.model.ConsoleEntry
@@ -20,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -42,6 +49,21 @@ sealed interface AiTestUiState {
     data object Testing : AiTestUiState
     data class Success(val message: String) : AiTestUiState
     data class Error(val message: String) : AiTestUiState
+}
+
+sealed interface AppUpdateUiState {
+    data object Idle : AppUpdateUiState
+    data object Checking : AppUpdateUiState
+    data class Available(
+        val release: GitHubReleaseInfo,
+        val currentVersion: String
+    ) : AppUpdateUiState
+    data class UpToDate(
+        val currentVersion: String,
+        val latestTag: String?
+    ) : AppUpdateUiState
+    data object RepoNotConfigured : AppUpdateUiState
+    data class Error(val message: String) : AppUpdateUiState
 }
 
 enum class StudioCodeTab(val label: String) {
@@ -143,7 +165,8 @@ data class EditorDraftState(
 class WidgetStudioViewModel(
     private val repository: WidgetRepository,
     private val aiPreferencesRepository: AiPreferencesRepository,
-    private val aiWidgetService: AiWidgetService
+    private val aiWidgetService: AiWidgetService,
+    private val updatePreferencesRepository: UpdatePreferencesRepository
 ) : ViewModel() {
 
     val widgetsState: StateFlow<UiState<List<WidgetProject>>> =
@@ -168,11 +191,25 @@ class WidgetStudioViewModel(
                 initialValue = AiProviderConfig()
             )
 
+    val updatePrefs: StateFlow<UpdatePreferences> =
+        updatePreferencesRepository.preferencesFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UpdatePreferences()
+            )
+
     private val _aiGenerationState = MutableStateFlow<AiGenerationUiState>(AiGenerationUiState.Idle)
     val aiGenerationState: StateFlow<AiGenerationUiState> = _aiGenerationState.asStateFlow()
 
     private val _aiTestState = MutableStateFlow<AiTestUiState>(AiTestUiState.Idle)
     val aiTestState: StateFlow<AiTestUiState> = _aiTestState.asStateFlow()
+
+    private val _updateStatus = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val updateStatus: StateFlow<AppUpdateUiState> = _updateStatus.asStateFlow()
+
+    private val _showUpdatePopup = MutableStateFlow<GitHubReleaseInfo?>(null)
+    val showUpdatePopup: StateFlow<GitHubReleaseInfo?> = _showUpdatePopup.asStateFlow()
 
     private val _editorState = MutableStateFlow(EditorDraftState())
     val editorState: StateFlow<EditorDraftState> = _editorState.asStateFlow()
@@ -184,6 +221,7 @@ class WidgetStudioViewModel(
     val activeFilter: StateFlow<DashboardFilter> = _activeFilter.asStateFlow()
 
     private var consoleIdSeq = 0L
+    private var hasAutoCheckedUpdates = false
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
@@ -623,6 +661,92 @@ class WidgetStudioViewModel(
                     )
                 }
             )
+        }
+    }
+
+    fun maybeAutoCheckUpdatesOnLaunch() {
+        if (hasAutoCheckedUpdates) return
+        hasAutoCheckedUpdates = true
+        viewModelScope.launch {
+            val prefs = updatePreferencesRepository.preferencesFlow.first()
+            if (!prefs.autoCheckOnLaunch) return@launch
+            val slug = GitHubUpdateChecker.normalizeRepoSlug(prefs.githubRepo) ?: return@launch
+            _updateStatus.value = AppUpdateUiState.Checking
+            val result = GitHubUpdateChecker.checkForUpdates(slug, BuildConfig.VERSION_NAME)
+            updatePreferencesRepository.recordCheckedNow()
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _updateStatus.value = AppUpdateUiState.Available(result.release, result.currentVersion)
+                    if (!result.release.tagName.equals(prefs.skippedTag, ignoreCase = true)) {
+                        _showUpdatePopup.value = result.release
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateStatus.value = AppUpdateUiState.UpToDate(result.currentVersion, result.latestTag)
+                }
+                UpdateCheckResult.RepoNotConfigured -> {
+                    _updateStatus.value = AppUpdateUiState.RepoNotConfigured
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateStatus.value = AppUpdateUiState.Error(result.message)
+                }
+            }
+        }
+    }
+
+    fun checkForUpdatesNow(repoOverride: String? = null) {
+        if (_updateStatus.value is AppUpdateUiState.Checking) return
+        viewModelScope.launch {
+            val rawRepo = repoOverride?.trim()
+                ?: updatePreferencesRepository.preferencesFlow.first().githubRepo
+            val normalizedSlug = GitHubUpdateChecker.normalizeRepoSlug(rawRepo)
+            if (normalizedSlug == null) {
+                _updateStatus.value = AppUpdateUiState.RepoNotConfigured
+                return@launch
+            }
+            if (repoOverride != null) {
+                updatePreferencesRepository.setGithubRepo(normalizedSlug)
+            }
+            _updateStatus.value = AppUpdateUiState.Checking
+            val result = GitHubUpdateChecker.checkForUpdates(normalizedSlug, BuildConfig.VERSION_NAME)
+            updatePreferencesRepository.recordCheckedNow()
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _updateStatus.value = AppUpdateUiState.Available(result.release, result.currentVersion)
+                    _showUpdatePopup.value = result.release
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateStatus.value = AppUpdateUiState.UpToDate(result.currentVersion, result.latestTag)
+                }
+                UpdateCheckResult.RepoNotConfigured -> {
+                    _updateStatus.value = AppUpdateUiState.RepoNotConfigured
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateStatus.value = AppUpdateUiState.Error(result.message)
+                }
+            }
+        }
+    }
+
+    fun saveUpdatePreferences(repoInput: String, autoCheckOnLaunch: Boolean) {
+        viewModelScope.launch {
+            updatePreferencesRepository.setGithubRepo(repoInput)
+            updatePreferencesRepository.setAutoCheckOnLaunch(autoCheckOnLaunch)
+        }
+    }
+
+    fun openUpdatePopup(release: GitHubReleaseInfo) {
+        _showUpdatePopup.value = release
+    }
+
+    fun dismissUpdatePopup() {
+        _showUpdatePopup.value = null
+    }
+
+    fun skipUpdateVersion(tagName: String) {
+        _showUpdatePopup.value = null
+        viewModelScope.launch {
+            updatePreferencesRepository.setSkippedTag(tagName)
         }
     }
 

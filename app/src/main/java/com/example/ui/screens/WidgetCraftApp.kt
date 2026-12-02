@@ -57,14 +57,21 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +80,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +97,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -118,10 +127,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AiPreferencesRepository
 import com.example.data.AiWidgetService
+import com.example.data.GitHubReleaseInfo
+import com.example.data.GitHubUpdateChecker
 import com.example.data.ThemePreferences
+import com.example.data.UpdatePreferences
+import com.example.data.UpdatePreferencesRepository
 import com.example.data.WidgetArchiveExporter
 import com.example.data.WidgetRepository
 import com.example.data.local.AppDatabase
@@ -134,6 +148,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MaterialYouPalette
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.AiTestUiState
+import com.example.ui.viewmodel.AppUpdateUiState
 import com.example.ui.viewmodel.WidgetStudioViewModel
 import com.example.ui.webview.HtmlWidgetDocumentBuilder
 import com.example.ui.webview.WidgetAspectStage
@@ -146,6 +161,10 @@ import com.example.widget.WidgetCraftAppWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 enum class AppDestination(
     val label: String,
@@ -197,7 +216,8 @@ fun WidgetCraftRoot(
                 WidgetStudioViewModel(
                     repository = WidgetRepository(db.widgetDao()),
                     aiPreferencesRepository = AiPreferencesRepository(app),
-                    aiWidgetService = AiWidgetService()
+                    aiWidgetService = AiWidgetService(),
+                    updatePreferencesRepository = UpdatePreferencesRepository(app)
                 )
             }
         }
@@ -235,15 +255,23 @@ private fun WidgetCraftMainShell(
     val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
     val aiGenerationState by viewModel.aiGenerationState.collectAsStateWithLifecycle()
     val aiTestState by viewModel.aiTestState.collectAsStateWithLifecycle()
+    val updatePrefs by viewModel.updatePrefs.collectAsStateWithLifecycle()
+    val updateStatus by viewModel.updateStatus.collectAsStateWithLifecycle()
+    val pendingUpdatePopup by viewModel.showUpdatePopup.collectAsStateWithLifecycle()
 
     var currentDestination by remember { mutableStateOf(AppDestination.WIDGETS) }
     var showThemeSheet by remember { mutableStateOf(false) }
     var showAiSettingsSheet by remember { mutableStateOf(false) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
     var showGplDialog by remember { mutableStateOf(false) }
     var showLauncherHelpDialog by remember { mutableStateOf<String?>(null) }
     var fullscreenWidget by remember { mutableStateOf<FullscreenWidgetData?>(null) }
     var pendingArchiveExport by remember { mutableStateOf<PendingArchiveExport?>(null) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.maybeAutoCheckUpdatesOnLaunch()
+    }
 
     LaunchedEffect(editWidgetIdRequest) {
         if (editWidgetIdRequest != null && editWidgetIdRequest > 0L) {
@@ -469,6 +497,53 @@ private fun WidgetCraftMainShell(
         GplV3LicenseDialog(onDismiss = { showGplDialog = false })
     }
 
+    if (showUpdateSheet) {
+        GitHubUpdatesBottomSheet(
+            updatePrefs = updatePrefs,
+            updateStatus = updateStatus,
+            onCheckNow = { repoInput, autoCheck ->
+                viewModel.saveUpdatePreferences(repoInput, autoCheck)
+                viewModel.checkForUpdatesNow(repoInput)
+            },
+            onSaveSettings = viewModel::saveUpdatePreferences,
+            onOpenUpdatePopup = { release ->
+                showUpdateSheet = false
+                viewModel.openUpdatePopup(release)
+            },
+            onDismiss = { showUpdateSheet = false }
+        )
+    }
+
+    if (pendingUpdatePopup != null) {
+        val release = pendingUpdatePopup!!
+        UpdateAvailableDialog(
+            release = release,
+            currentVersion = BuildConfig.VERSION_NAME,
+            onDownload = {
+                val targetUrl = release.apkDownloadUrl ?: release.htmlUrl
+                if (!openSafeGitHubUrl(context, targetUrl)) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Не удалось открыть ссылку на обновление")
+                    }
+                }
+            },
+            onOpenReleasePage = {
+                if (!openSafeGitHubUrl(context, release.htmlUrl)) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Не удалось открыть страницу релиза")
+                    }
+                }
+            },
+            onSkipVersion = {
+                viewModel.skipUpdateVersion(release.tagName)
+                scope.launch {
+                    snackbarHostState.showSnackbar("Версия ${release.tagName} пропущена")
+                }
+            },
+            onDismiss = viewModel::dismissUpdatePopup
+        )
+    }
+
     if (showLauncherHelpDialog != null) {
         val widgetTitle = showLauncherHelpDialog!!
         AlertDialog(
@@ -543,6 +618,23 @@ private fun WidgetCraftMainShell(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { showUpdateSheet = true },
+                            modifier = Modifier.testTag("topbar_updates_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (updateStatus is AppUpdateUiState.Available) {
+                                        Badge()
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = "Обновления GitHub"
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = { showAiSettingsSheet = true },
                             modifier = Modifier.testTag("topbar_ai_settings_button")
@@ -1497,6 +1589,452 @@ private fun FullscreenWidgetPreviewDialog(
                         .fillMaxWidth()
                         .padding(8.dp)
                 )
+            }
+        }
+    }
+}
+
+private fun openSafeGitHubUrl(context: Context, url: String): Boolean {
+    if (!GitHubUpdateChecker.isAllowedGitHubHttpsUrl(url)) return false
+    return runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+}
+
+private fun formatIsoReleaseDate(iso: String): String {
+    if (iso.isBlank()) return ""
+    return runCatching {
+        val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val date = parser.parse(iso) ?: return ""
+        val out = SimpleDateFormat("dd.MM.yyyy", Locale("ru", "RU"))
+        out.format(date)
+    }.getOrDefault("")
+}
+
+@Composable
+private fun UpdateAvailableDialog(
+    release: GitHubReleaseInfo,
+    currentVersion: String,
+    onDownload: () -> Unit,
+    onOpenReleasePage: () -> Unit,
+    onSkipVersion: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val publishedDate = remember(release.publishedAtIso) { formatIsoReleaseDate(release.publishedAtIso) }
+    val sizeLabel = remember(release.apkSizeBytes) { GitHubUpdateChecker.formatBytesLabel(release.apkSizeBytes) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .testTag("update_available_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NewReleases,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Доступна новая версия",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = buildString {
+                                    append("v${currentVersion.ifBlank { "1.0" }} → ${release.tagName}")
+                                    if (publishedDate.isNotBlank()) append(" · $publishedDate")
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                    }
+                }
+
+                if (release.releaseTitle.isNotBlank() && release.releaseTitle != release.tagName) {
+                    Text(
+                        text = release.releaseTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                ) {
+                    Text(
+                        text = release.releaseNotes.ifBlank {
+                            "Опубликован новый релиз в репозитории GitHub. Нажмите «Скачать APK», чтобы получить актуальную сборку."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp)
+                    )
+                }
+
+                if (!release.apkFileName.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append(release.apkFileName)
+                                    if (sizeLabel != null) append(" · $sizeLabel")
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onDownload,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("update_download_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (release.apkDownloadUrl != null) "Скачать APK" else "Открыть релиз")
+                }
+
+                if (release.apkDownloadUrl != null) {
+                    FilledTonalButton(
+                        onClick = onOpenReleasePage,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Страница релиза на GitHub")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(
+                        onClick = onSkipVersion,
+                        modifier = Modifier.testTag("update_skip_button")
+                    ) {
+                        Text("Пропустить версию")
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("update_later_button")
+                    ) {
+                        Text("Позже")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GitHubUpdatesBottomSheet(
+    updatePrefs: UpdatePreferences,
+    updateStatus: AppUpdateUiState,
+    onCheckNow: (repoInput: String, autoCheckOnLaunch: Boolean) -> Unit,
+    onSaveSettings: (repoInput: String, autoCheckOnLaunch: Boolean) -> Unit,
+    onOpenUpdatePopup: (GitHubReleaseInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var repoInput by remember(updatePrefs.githubRepo) { mutableStateOf(updatePrefs.githubRepo) }
+    var autoCheck by remember(updatePrefs.autoCheckOnLaunch) { mutableStateOf(updatePrefs.autoCheckOnLaunch) }
+
+    val normalizedPreview = remember(repoInput) { GitHubUpdateChecker.normalizeRepoSlug(repoInput) }
+    val showRepoFormatError = repoInput.isNotBlank() && normalizedPreview == null
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Column {
+                        Text("Обновления с GitHub", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "Текущая версия: v${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                }
+            }
+
+            OutlinedTextField(
+                value = repoInput,
+                onValueChange = { repoInput = it },
+                label = { Text("Репозиторий GitHub (owner/repo)") },
+                placeholder = { Text("username/WidgetCraft или https://github.com/...") },
+                singleLine = true,
+                isError = showRepoFormatError,
+                supportingText = {
+                    Text(
+                        when {
+                            showRepoFormatError -> "Введите в формате owner/repo или ссылку на GitHub"
+                            normalizedPreview != null -> "Источник релизов: github.com/$normalizedPreview"
+                            else -> "Для сборок из GitHub Actions подставляется автоматически"
+                        }
+                    )
+                },
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("updates_repo_input")
+            )
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Проверять при запуске", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Показывать окно при выходе нового релиза",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoCheck,
+                        onCheckedChange = { checked ->
+                            autoCheck = checked
+                            onSaveSettings(repoInput, checked)
+                        }
+                    )
+                }
+            }
+
+            when (updateStatus) {
+                is AppUpdateUiState.Available -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Найдена новая версия: ${updateStatus.release.tagName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            FilledTonalButton(
+                                onClick = { onOpenUpdatePopup(updateStatus.release) },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("Показать детали и скачать")
+                            }
+                        }
+                    }
+                }
+
+                is AppUpdateUiState.UpToDate -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircleOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = if (updateStatus.latestTag != null) {
+                                    "Установлена актуальная версия (${updateStatus.latestTag})"
+                                } else {
+                                    "Опубликованных релизов пока нет"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+
+                AppUpdateUiState.RepoNotConfigured -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Укажите репозиторий GitHub (например, user/WidgetCraft), чтобы проверять обновления.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+
+                is AppUpdateUiState.Error -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = updateStatus.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+
+                else -> Unit
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Button(
+                onClick = { onCheckNow(repoInput, autoCheck) },
+                enabled = updateStatus !is AppUpdateUiState.Checking && !showRepoFormatError,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("check_updates_now_button")
+            ) {
+                if (updateStatus is AppUpdateUiState.Checking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Проверяем релизы…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Проверить обновления сейчас")
+                }
             }
         }
     }
