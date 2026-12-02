@@ -375,7 +375,7 @@ private fun StudioDashboardHero(
                 }
 
                 Text(
-                    text = "Мастерская HTML/CSS/JS виджетов",
+                    text = "Мастерская HTML/CSS/JS/PHP виджетов",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
@@ -495,6 +495,9 @@ private fun WidgetGalleryCard(
         widget.htmlCode,
         widget.cssCode,
         widget.jsCode,
+        widget.phpCode,
+        widget.title,
+        widget.sizePreset,
         widget.useMaterialTokens,
         colorScheme
     ) {
@@ -502,8 +505,11 @@ private fun WidgetGalleryCard(
             htmlCode = widget.htmlCode,
             cssCode = widget.cssCode,
             jsCode = widget.jsCode,
+            phpCode = widget.phpCode,
             useMaterialTokens = widget.useMaterialTokens,
-            colorScheme = colorScheme
+            colorScheme = colorScheme,
+            widgetTitle = widget.title,
+            widgetSize = widget.sizePreset
         )
     }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -570,6 +576,20 @@ private fun WidgetGalleryCard(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
+                        }
+                    }
+                    if (widget.phpCode.isNotBlank() || widget.htmlCode.contains("<?")) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            Text(
+                                text = "PHP",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                     Surface(

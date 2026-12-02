@@ -36,6 +36,7 @@ data class ImportedWidgetArchive(
     val htmlCode: String,
     val cssCode: String,
     val jsCode: String,
+    val phpCode: String = "",
     val sizePreset: WidgetSizePreset,
     val useMaterialTokens: Boolean,
     val refreshInterval: WidgetRefreshInterval,
@@ -62,7 +63,8 @@ object WidgetArchiveExporter {
         createdAtMillis: Long,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
         refreshIntervalSeconds: Int = refreshInterval.seconds,
-        refreshIntervalMillis: Long = refreshInterval.millis
+        refreshIntervalMillis: Long = refreshInterval.millis,
+        includePhp: Boolean = false
     ): String {
         val safeTimestamp = if (createdAtMillis > 0L) createdAtMillis else System.currentTimeMillis()
         val safeRefreshMillis = WidgetRefreshInterval.resolveMillis(
@@ -71,6 +73,11 @@ object WidgetArchiveExporter {
         )
         val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val fileList = if (includePhp) {
+            listOf("index.html", "style.css", "script.js", "index.php")
+        } else {
+            listOf("index.html", "style.css", "script.js")
         }
         val manifest = WidgetArchiveManifest(
             title = title.ifBlank { "Без названия" },
@@ -81,7 +88,8 @@ object WidgetArchiveExporter {
             refreshIntervalSeconds = (safeRefreshMillis / 1000L).toInt(),
             refreshIntervalMillis = safeRefreshMillis,
             createdAtMillis = safeTimestamp,
-            createdAtIso = formatter.format(Date(safeTimestamp))
+            createdAtIso = formatter.format(Date(safeTimestamp)),
+            files = fileList
         )
         return manifestAdapter.toJson(manifest)
     }
@@ -97,7 +105,8 @@ object WidgetArchiveExporter {
         createdAtMillis: Long,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
         refreshIntervalSeconds: Int = refreshInterval.seconds,
-        refreshIntervalMillis: Long = refreshInterval.millis
+        refreshIntervalMillis: Long = refreshInterval.millis,
+        phpCode: String = ""
     ): ByteArray {
         val baos = ByteArrayOutputStream()
         writeWcrZip(
@@ -112,7 +121,8 @@ object WidgetArchiveExporter {
             createdAtMillis = createdAtMillis,
             refreshInterval = refreshInterval,
             refreshIntervalSeconds = refreshIntervalSeconds,
-            refreshIntervalMillis = refreshIntervalMillis
+            refreshIntervalMillis = refreshIntervalMillis,
+            phpCode = phpCode
         )
         return baos.toByteArray()
     }
@@ -129,8 +139,10 @@ object WidgetArchiveExporter {
         createdAtMillis: Long,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
         refreshIntervalSeconds: Int = refreshInterval.seconds,
-        refreshIntervalMillis: Long = refreshInterval.millis
+        refreshIntervalMillis: Long = refreshInterval.millis,
+        phpCode: String = ""
     ) {
+        val hasPhp = phpCode.isNotBlank()
         val manifestJson = buildManifestJson(
             title = title,
             description = description,
@@ -139,13 +151,17 @@ object WidgetArchiveExporter {
             createdAtMillis = createdAtMillis,
             refreshInterval = refreshInterval,
             refreshIntervalSeconds = refreshIntervalSeconds,
-            refreshIntervalMillis = refreshIntervalMillis
+            refreshIntervalMillis = refreshIntervalMillis,
+            includePhp = hasPhp
         )
         ZipOutputStream(outputStream).use { zip ->
             writeUtf8Entry(zip, "manifest.json", manifestJson)
             writeUtf8Entry(zip, "index.html", htmlCode)
             writeUtf8Entry(zip, "style.css", cssCode)
             writeUtf8Entry(zip, "script.js", jsCode)
+            if (hasPhp) {
+                writeUtf8Entry(zip, "index.php", phpCode)
+            }
         }
     }
 
@@ -182,7 +198,7 @@ object WidgetArchiveExporter {
                             }
                             out.write(buffer, 0, read)
                         }
-                        if (fileName in setOf("manifest.json", "index.html", "style.css", "script.js")) {
+                        if (fileName in setOf("manifest.json", "index.html", "style.css", "script.js", "index.php")) {
                             entries[fileName] = out.toByteArray().toString(Charsets.UTF_8)
                         }
                     }
@@ -197,12 +213,13 @@ object WidgetArchiveExporter {
         val manifestRaw = entries["manifest.json"]
         val hasWidgetCode = entries.containsKey("index.html") ||
             entries.containsKey("style.css") ||
-            entries.containsKey("script.js")
-        require(manifestRaw != null || entries.containsKey("index.html")) {
-            "В архиве .wcr отсутствуют manifest.json и index.html"
+            entries.containsKey("script.js") ||
+            entries.containsKey("index.php")
+        require(manifestRaw != null || entries.containsKey("index.html") || entries.containsKey("index.php")) {
+            "В архиве .wcr отсутствуют manifest.json и файлы разметки"
         }
         require(hasWidgetCode) {
-            "В архиве .wcr отсутствуют файлы виджета (index.html, style.css или script.js)"
+            "В архиве .wcr отсутствуют файлы виджета (index.html, index.php, style.css или script.js)"
         }
 
         val manifest = if (manifestRaw != null) {
@@ -232,6 +249,7 @@ object WidgetArchiveExporter {
             htmlCode = (entries["index.html"] ?: "").take(WidgetRepository.MAX_CODE_LEN),
             cssCode = (entries["style.css"] ?: "").take(WidgetRepository.MAX_CODE_LEN),
             jsCode = (entries["script.js"] ?: "").take(WidgetRepository.MAX_CODE_LEN),
+            phpCode = (entries["index.php"] ?: "").take(WidgetRepository.MAX_CODE_LEN),
             sizePreset = WidgetSizePreset.fromRaw(manifest?.sizePreset),
             useMaterialTokens = manifest?.useMaterialTokens ?: true,
             refreshInterval = WidgetRefreshInterval.fromMillis(resolvedMillis),

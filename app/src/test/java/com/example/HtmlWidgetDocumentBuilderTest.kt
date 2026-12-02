@@ -53,6 +53,23 @@ class HtmlWidgetDocumentBuilderTest {
     }
 
     @Test
+    fun `preview document executes phpCode and inline php before rendering html`() {
+        val doc = HtmlWidgetDocumentBuilder.buildPreviewDocument(
+            htmlCode = "<section><?= \$greeting ?></section>",
+            cssCode = "section { color: var(--md-primary); }",
+            jsCode = "",
+            phpCode = "\$greeting = 'PHP Работает'; error_log('php-ok');",
+            useMaterialTokens = true,
+            colorScheme = SageLightColorScheme,
+            widgetTitle = "PHP Тест",
+            widgetSize = "2x2"
+        )
+
+        assertTrue(doc.contains("<section>PHP Работает</section>"))
+        assertTrue(doc.contains("php-ok"))
+    }
+
+    @Test
     fun `size presets and templates resolve safely`() {
         assertEquals(WidgetSizePreset.FOUR_BY_TWO, WidgetSizePreset.fromRaw("4x2"))
         assertEquals(WidgetSizePreset.TWO_BY_TWO, WidgetSizePreset.fromRaw("unknown"))

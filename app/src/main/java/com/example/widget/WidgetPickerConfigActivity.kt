@@ -199,7 +199,10 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                                         cssCode = widget.cssCode,
                                         jsCode = widget.jsCode,
                                         useMaterialTokens = widget.useMaterialTokens,
-                                        colorScheme = colorScheme
+                                        colorScheme = colorScheme,
+                                        phpCode = widget.phpCode,
+                                        widgetTitle = widget.title,
+                                        widgetSize = widget.sizePreset
                                     )
                                 },
                                 aspectRatio = widget.resolvedSizePreset().aspectRatio,
@@ -232,7 +235,10 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                                     cssCode = template.cssCode,
                                     jsCode = template.jsCode,
                                     useMaterialTokens = true,
-                                    colorScheme = colorScheme
+                                    colorScheme = colorScheme,
+                                    phpCode = template.phpCode,
+                                    widgetTitle = template.title,
+                                    widgetSize = template.sizePreset.rawValue
                                 )
                             },
                             aspectRatio = template.sizePreset.aspectRatio,
@@ -360,7 +366,8 @@ class WidgetPickerConfigActivity : ComponentActivity() {
             sizePreset = template.sizePreset,
             favorite = false,
             useMaterialTokens = true,
-            refreshIntervalMillis = template.refreshInterval.millis
+            refreshIntervalMillis = template.refreshInterval.millis,
+            phpCode = template.phpCode
         ).getOrNull()
 
         if (createdId != null && createdId > 0L) {

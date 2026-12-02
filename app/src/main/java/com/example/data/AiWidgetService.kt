@@ -31,7 +31,8 @@ class AiWidgetService {
         currentHtml: String,
         currentCss: String,
         currentJs: String,
-        modifyExisting: Boolean
+        modifyExisting: Boolean,
+        currentPhp: String = ""
     ): Result<AiGeneratedWidget> = withContext(Dispatchers.IO) {
         try {
             val cleanPrompt = userPrompt.trim()
@@ -39,14 +40,15 @@ class AiWidgetService {
             validateConfig(config)
 
             val systemPrompt = """
-You are an expert frontend engineer crafting compact, tactile Material You mobile widgets using HTML, CSS, and JavaScript.
+You are an expert frontend engineer crafting compact, tactile Material You mobile widgets using HTML, CSS, JavaScript, and optional embedded PHP.
 Return ONLY valid JSON with this exact structure (no markdown commentary outside JSON):
 {
   "title": "Short Russian widget title (<= 40 chars)",
   "description": "Short 1-sentence Russian summary (<= 120 chars)",
-  "html": "HTML fragment for inside <body> (no <html>/<head>/<body> tags)",
+  "html": "HTML fragment for inside <body> (no <html>/<head>/<body> tags; can use <?= ... ?> or <?php ... ?>)",
   "css": "CSS rules using Material You CSS custom properties",
-  "js": "Vanilla JavaScript code"
+  "js": "Vanilla JavaScript code",
+  "php": "Optional PHP code executed before rendering HTML (leave empty string if not needed)"
 }
 
 Available CSS variables injected at runtime:
@@ -68,6 +70,8 @@ Rules:
 Задача: $cleanPrompt
 
 Текущий виджет «$currentTitle»:
+--- PHP ---
+$currentPhp
 --- HTML ---
 $currentHtml
 --- CSS ---
@@ -299,7 +303,8 @@ $currentJs
             description = stringField("description", "Сгенерировано с помощью ИИ").take(WidgetRepository.MAX_DESC_LEN),
             htmlCode = stringField("html", "").take(WidgetRepository.MAX_CODE_LEN),
             cssCode = stringField("css", "").take(WidgetRepository.MAX_CODE_LEN),
-            jsCode = stringField("js", "").take(WidgetRepository.MAX_CODE_LEN)
+            jsCode = stringField("js", "").take(WidgetRepository.MAX_CODE_LEN),
+            phpCode = stringField("php", "").take(WidgetRepository.MAX_CODE_LEN)
         )
     }
 }

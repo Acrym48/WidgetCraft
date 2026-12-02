@@ -102,5 +102,6 @@ data class AiGeneratedWidget(
     val description: String,
     val htmlCode: String,
     val cssCode: String,
-    val jsCode: String
+    val jsCode: String,
+    val phpCode: String = ""
 )

@@ -31,7 +31,8 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
         refreshIntervalSeconds: Int = refreshInterval.seconds,
         refreshIntervalMillis: Long = refreshInterval.millis,
-        createdAtMillis: Long? = null
+        createdAtMillis: Long? = null,
+        phpCode: String = ""
     ): Result<Long> = try {
         val cleanTitle = title.trim()
         require(cleanTitle.isNotEmpty() && cleanTitle.length <= MAX_TITLE_LEN) {
@@ -44,7 +45,8 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         require(
             htmlCode.length <= MAX_CODE_LEN &&
                 cssCode.length <= MAX_CODE_LEN &&
-                jsCode.length <= MAX_CODE_LEN
+                jsCode.length <= MAX_CODE_LEN &&
+                phpCode.length <= MAX_CODE_LEN
         ) {
             "Размер кода превышает допустимый предел ($MAX_CODE_LEN символов)"
         }
@@ -61,6 +63,7 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
                 htmlCode = htmlCode,
                 cssCode = cssCode,
                 jsCode = jsCode,
+                phpCode = phpCode,
                 sizePreset = sizePreset.rawValue,
                 favorite = favorite,
                 useMaterialTokens = useMaterialTokens,
@@ -90,7 +93,8 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         useMaterialTokens: Boolean,
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
         refreshIntervalSeconds: Int = refreshInterval.seconds,
-        refreshIntervalMillis: Long = refreshInterval.millis
+        refreshIntervalMillis: Long = refreshInterval.millis,
+        phpCode: String = ""
     ): Result<Unit> = try {
         require(widgetId > 0L) { "Некорректный ID виджета" }
         val cleanTitle = title.trim()
@@ -104,7 +108,8 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         require(
             htmlCode.length <= MAX_CODE_LEN &&
                 cssCode.length <= MAX_CODE_LEN &&
-                jsCode.length <= MAX_CODE_LEN
+                jsCode.length <= MAX_CODE_LEN &&
+                phpCode.length <= MAX_CODE_LEN
         ) {
             "Размер кода превышает допустимый предел ($MAX_CODE_LEN символов)"
         }
@@ -122,6 +127,7 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
                 htmlCode = htmlCode,
                 cssCode = cssCode,
                 jsCode = jsCode,
+                phpCode = phpCode,
                 sizePreset = sizePreset.rawValue,
                 favorite = favorite,
                 useMaterialTokens = useMaterialTokens,
@@ -166,6 +172,7 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         htmlCode = htmlCode,
         cssCode = cssCode,
         jsCode = jsCode,
+        phpCode = phpCode,
         sizePreset = sizePreset,
         favorite = favorite,
         useMaterialTokens = useMaterialTokens,

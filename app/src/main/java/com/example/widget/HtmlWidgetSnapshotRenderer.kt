@@ -53,7 +53,9 @@ object HtmlWidgetSnapshotRenderer {
         jsCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        phpCode: String = "",
+        widgetTitle: String = ""
     ): Result<Unit> {
         if (localWidgetId <= 0L) {
             return Result.failure(IllegalArgumentException("Некорректный ID виджета"))
@@ -63,7 +65,10 @@ object HtmlWidgetSnapshotRenderer {
             cssCode = cssCode,
             jsCode = jsCode,
             useMaterialTokens = useMaterialTokens,
-            colorScheme = colorScheme
+            colorScheme = colorScheme,
+            phpCode = phpCode,
+            widgetTitle = widgetTitle,
+            widgetSize = sizePreset.rawValue
         )
         val density = context.resources.displayMetrics.density
         val (widthPx, heightPx) = HeadlessWidgetRuntimePool.resolvePixelSize(

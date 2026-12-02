@@ -87,7 +87,7 @@ fun TemplatesScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Интерактивные стартовые виджеты на чистом HTML, CSS и JS. Протестируйте прямо здесь или откройте код в студии.",
+                    text = "Интерактивные стартовые виджеты на HTML, CSS, JS и PHP. Протестируйте прямо здесь или откройте код в студии.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -133,8 +133,11 @@ private fun TemplateCard(
             htmlCode = template.htmlCode,
             cssCode = template.cssCode,
             jsCode = template.jsCode,
+            phpCode = template.phpCode,
             useMaterialTokens = true,
-            colorScheme = colorScheme
+            colorScheme = colorScheme,
+            widgetTitle = template.title,
+            widgetSize = template.sizePreset.rawValue
         )
     }
 

@@ -58,4 +58,22 @@ class AiWidgetServiceTest {
 
         assertTrue(ex is IllegalArgumentException)
     }
+
+    @Test
+    fun `parseWidgetJson extracts optional php field`() {
+        val raw = """
+            {
+              "title": "PHP Дата",
+              "description": "Показывает дату на PHP",
+              "html": "<div><?= ${'$'}today ?></div>",
+              "css": "div { font-weight: 600; }",
+              "js": "",
+              "php": "${'$'}today = date('Y');"
+            }
+        """.trimIndent()
+
+        val result = service.parseWidgetJson(raw)
+        assertEquals("PHP Дата", result.title)
+        assertEquals("\$today = date('Y');", result.phpCode)
+    }
 }

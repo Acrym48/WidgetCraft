@@ -132,7 +132,10 @@ object HeadlessWidgetRuntimePool {
             cssCode = widget.cssCode,
             jsCode = widget.jsCode,
             useMaterialTokens = widget.useMaterialTokens,
-            colorScheme = colorScheme
+            colorScheme = colorScheme,
+            phpCode = widget.phpCode,
+            widgetTitle = widget.title,
+            widgetSize = widget.sizePreset
         )
         val signature = htmlDoc.hashCode()
 
@@ -204,7 +207,10 @@ object HeadlessWidgetRuntimePool {
             cssCode = widget.cssCode,
             jsCode = widget.jsCode,
             useMaterialTokens = widget.useMaterialTokens,
-            colorScheme = colorScheme
+            colorScheme = colorScheme,
+            phpCode = widget.phpCode,
+            widgetTitle = widget.title,
+            widgetSize = widget.sizePreset
         )
         val signature = htmlDoc.hashCode()
 

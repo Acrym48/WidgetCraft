@@ -1153,6 +1153,112 @@ keys.forEach(k => {
 
 updateDisplay();
             """.trimIndent()
+        ),
+        WidgetTemplate(
+            id = "tpl_php_day_progress",
+            title = "PHP Сводка дня",
+            description = "Виджет на PHP: рассчитывает прогресс дня, недели и обратный отсчёт с помощью date() и <?= ?>.",
+            category = "PHP",
+            sizePreset = WidgetSizePreset.FOUR_BY_TWO,
+            refreshInterval = WidgetRefreshInterval.EVERY_MINUTE,
+            phpCode = """
+<?php
+${'$'}hour = (int) date('G');
+${'$'}minute = (int) date('i');
+${'$'}dayPct = (int) round(((${'$'}hour * 60 + ${'$'}minute) / 1440) * 100);
+${'$'}daysLeft = (int) date('t') - (int) date('j');
+
+${'$'}greeting = matchLabel(${'$'}hour);
+function matchLabel(${'$'}h) {
+    if (${'$'}h < 6) return 'Ночной режим';
+    if (${'$'}h < 12) return 'Доброе утро';
+    if (${'$'}h < 18) return 'Добрый день';
+    return 'Добрый вечер';
+}
+
+${'$'}stats = [
+    ['label' => 'День', 'val' => ${'$'}dayPct . '%'],
+    ['label' => 'Неделя', 'val' => '#' . date('W')],
+    ['label' => 'До конца мес.', 'val' => ${'$'}daysLeft . ' дн.']
+];
+            """.trimIndent(),
+            htmlCode = """
+<div class="php-card">
+  <div class="php-top">
+    <div>
+      <div class="php-greet"><?= htmlspecialchars(${'$'}greeting) ?></div>
+      <div class="php-date"><?= date('l, j M') ?></div>
+    </div>
+    <span class="php-pill">PHP <?= date('H:i') ?></span>
+  </div>
+  <div class="php-bar"><div class="php-fill" style="width: <?= ${'$'}dayPct ?>%"></div></div>
+  <div class="php-grid">
+    <?php foreach (${'$'}stats as ${'$'}item): ?>
+      <div class="php-stat">
+        <span class="s-val"><?= htmlspecialchars(${'$'}item['val']) ?></span>
+        <span class="s-lbl"><?= htmlspecialchars(${'$'}item['label']) ?></span>
+      </div>
+    <?php endforeach; ?>
+  </div>
+</div>
+            """.trimIndent(),
+            cssCode = """
+.php-card {
+  width: 100%;
+  height: 100%;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border-radius: 26px;
+  padding: clamp(10px, 6vmin, 14px) clamp(12px, 7vmin, 16px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(6px, 3vmin, 10px);
+}
+.php-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.php-greet { font-size: clamp(13px, 7.5vmin, 16px); font-weight: 800; line-height: 1.15; }
+.php-date { font-size: clamp(10px, 5.5vmin, 12px); opacity: 0.8; margin-top: 2px; }
+.php-pill {
+  flex-shrink: 0;
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: clamp(10px, 5.5vmin, 12px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.php-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+.php-fill {
+  height: 100%;
+  background: var(--md-primary);
+  border-radius: 999px;
+}
+.php-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.php-stat {
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  border-radius: 14px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.s-val { font-size: clamp(12px, 6.8vmin, 15px); font-weight: 800; color: var(--md-primary); }
+.s-lbl { font-size: clamp(9px, 4.8vmin, 10px); color: var(--md-on-surface-variant); margin-top: 1px; }
+            """.trimIndent(),
+            jsCode = ""
         )
     )
 }

@@ -123,4 +123,39 @@ class WidgetArchiveExporterTest {
         val result = WidgetArchiveExporter.parseWcrBytes("not a zip".toByteArray())
         assertTrue(result.isFailure)
     }
+
+    @Test
+    fun `buildWcrBytes includes index_php when phpCode is provided and round-trips it`() {
+        val bytes = WidgetArchiveExporter.buildWcrBytes(
+            title = "PHP Информер",
+            description = "Скрипт на PHP",
+            htmlCode = "<div><?= \$msg ?></div>",
+            cssCode = "div { padding: 8px; }",
+            jsCode = "",
+            phpCode = "\$msg = 'Привет из PHP';",
+            sizePreset = WidgetSizePreset.FOUR_BY_TWO,
+            useMaterialTokens = true,
+            createdAtMillis = 1_735_689_600_000L
+        )
+
+        val entries = linkedMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        assertEquals(
+            setOf("manifest.json", "index.html", "style.css", "script.js", "index.php"),
+            entries.keys
+        )
+        assertEquals("\$msg = 'Привет из PHP';", entries["index.php"])
+
+        val imported = WidgetArchiveExporter.parseWcrBytes(bytes).getOrThrow()
+        assertEquals("\$msg = 'Привет из PHP';", imported.phpCode)
+        assertEquals("PHP Информер", imported.title)
+    }
 }

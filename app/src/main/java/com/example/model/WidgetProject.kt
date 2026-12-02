@@ -141,6 +141,7 @@ data class WidgetProject(
     val htmlCode: String = "",
     val cssCode: String = "",
     val jsCode: String = "",
+    val phpCode: String = "",
     val sizePreset: String = WidgetSizePreset.TWO_BY_TWO.rawValue,
     val favorite: Boolean = false,
     val useMaterialTokens: Boolean = true,
@@ -183,5 +184,6 @@ data class WidgetTemplate(
     val htmlCode: String,
     val cssCode: String,
     val jsCode: String,
+    val phpCode: String = "",
     val refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF
 )

@@ -11,6 +11,7 @@ data class WidgetEntity(
     val htmlCode: String,
     val cssCode: String,
     val jsCode: String,
+    val phpCode: String = "",
     val sizePreset: String,
     val favorite: Boolean,
     val useMaterialTokens: Boolean,

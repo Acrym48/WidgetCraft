@@ -70,7 +70,8 @@ enum class StudioCodeTab(val label: String) {
     HTML("HTML"),
     CSS("CSS"),
     JS("JS"),
-    SETTINGS("Настройки")
+    PHP("PHP"),
+    SETTINGS("Опции")
 }
 
 enum class DashboardFilter(val label: String) {
@@ -149,6 +150,7 @@ data class EditorDraftState(
     val htmlCode: String = DEFAULT_HTML,
     val cssCode: String = DEFAULT_CSS,
     val jsCode: String = DEFAULT_JS,
+    val phpCode: String = "",
     val sizePreset: WidgetSizePreset = WidgetSizePreset.TWO_BY_TWO,
     val favorite: Boolean = false,
     val useMaterialTokens: Boolean = true,
@@ -239,6 +241,7 @@ class WidgetStudioViewModel(
             htmlCode = DEFAULT_HTML,
             cssCode = DEFAULT_CSS,
             jsCode = DEFAULT_JS,
+            phpCode = "",
             sizePreset = WidgetSizePreset.TWO_BY_TWO,
             favorite = false,
             useMaterialTokens = true,
@@ -259,6 +262,7 @@ class WidgetStudioViewModel(
             htmlCode = widget.htmlCode,
             cssCode = widget.cssCode,
             jsCode = widget.jsCode,
+            phpCode = widget.phpCode,
             sizePreset = widget.resolvedSizePreset(),
             favorite = widget.favorite,
             useMaterialTokens = widget.useMaterialTokens,
@@ -280,11 +284,12 @@ class WidgetStudioViewModel(
             htmlCode = template.htmlCode,
             cssCode = template.cssCode,
             jsCode = template.jsCode,
+            phpCode = template.phpCode,
             sizePreset = template.sizePreset,
             favorite = false,
             useMaterialTokens = true,
             refreshIntervalMillis = template.refreshInterval.millis,
-            activeTab = StudioCodeTab.HTML,
+            activeTab = if (template.phpCode.isNotBlank()) StudioCodeTab.PHP else StudioCodeTab.HTML,
             autoRun = true,
             runRevision = _editorState.value.runRevision + 1,
             isDirty = true,
@@ -306,7 +311,8 @@ class WidgetStudioViewModel(
                 sizePreset = template.sizePreset,
                 favorite = false,
                 useMaterialTokens = true,
-                refreshIntervalMillis = template.refreshInterval.millis
+                refreshIntervalMillis = template.refreshInterval.millis,
+                phpCode = template.phpCode
             )
             onResult(result)
         }
@@ -327,7 +333,8 @@ class WidgetStudioViewModel(
                 sizePreset = widget.resolvedSizePreset(),
                 favorite = false,
                 useMaterialTokens = widget.useMaterialTokens,
-                refreshIntervalMillis = widget.resolvedRefreshIntervalMillis()
+                refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
+                phpCode = widget.phpCode
             )
             onResult(result)
         }
@@ -348,7 +355,8 @@ class WidgetStudioViewModel(
                 favorite = false,
                 useMaterialTokens = archive.useMaterialTokens,
                 refreshIntervalMillis = archive.refreshIntervalMillis,
-                createdAtMillis = archive.createdAtMillis
+                createdAtMillis = archive.createdAtMillis,
+                phpCode = archive.phpCode
             )
             createRes.fold(
                 onSuccess = { newId ->
@@ -359,6 +367,7 @@ class WidgetStudioViewModel(
                         htmlCode = archive.htmlCode,
                         cssCode = archive.cssCode,
                         jsCode = archive.jsCode,
+                        phpCode = archive.phpCode,
                         sizePreset = archive.sizePreset.rawValue,
                         favorite = false,
                         useMaterialTokens = archive.useMaterialTokens,
@@ -405,6 +414,12 @@ class WidgetStudioViewModel(
     fun updateJsCode(value: String) {
         _editorState.update {
             it.copy(jsCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
+        }
+    }
+
+    fun updatePhpCode(value: String) {
+        _editorState.update {
+            it.copy(phpCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
         }
     }
 
@@ -467,6 +482,10 @@ class WidgetStudioViewModel(
                     jsCode = (state.jsCode + snippet).take(WidgetRepository.MAX_CODE_LEN),
                     isDirty = true
                 )
+                StudioCodeTab.PHP -> state.copy(
+                    phpCode = (state.phpCode + snippet).take(WidgetRepository.MAX_CODE_LEN),
+                    isDirty = true
+                )
                 StudioCodeTab.SETTINGS -> state
             }
         }
@@ -521,7 +540,8 @@ class WidgetStudioViewModel(
                     sizePreset = current.sizePreset,
                     favorite = current.favorite,
                     useMaterialTokens = current.useMaterialTokens,
-                    refreshIntervalMillis = current.refreshIntervalMillis
+                    refreshIntervalMillis = current.refreshIntervalMillis,
+                    phpCode = current.phpCode
                 )
                 createRes.fold(
                     onSuccess = { newId ->
@@ -554,7 +574,8 @@ class WidgetStudioViewModel(
                     sizePreset = current.sizePreset,
                     favorite = current.favorite,
                     useMaterialTokens = current.useMaterialTokens,
-                    refreshIntervalMillis = current.refreshIntervalMillis
+                    refreshIntervalMillis = current.refreshIntervalMillis,
+                    phpCode = current.phpCode
                 )
                 updateRes.fold(
                     onSuccess = {
@@ -635,7 +656,8 @@ class WidgetStudioViewModel(
                 currentHtml = currentDraft.htmlCode,
                 currentCss = currentDraft.cssCode,
                 currentJs = currentDraft.jsCode,
-                modifyExisting = modifyExisting
+                modifyExisting = modifyExisting,
+                currentPhp = currentDraft.phpCode
             )
             res.fold(
                 onSuccess = { generated ->
@@ -646,6 +668,7 @@ class WidgetStudioViewModel(
                             htmlCode = generated.htmlCode,
                             cssCode = generated.cssCode,
                             jsCode = generated.jsCode,
+                            phpCode = generated.phpCode,
                             isDirty = true,
                             consoleLogs = emptyList(),
                             runRevision = state.runRevision + 1
@@ -670,7 +693,7 @@ class WidgetStudioViewModel(
         viewModelScope.launch {
             val prefs = updatePreferencesRepository.preferencesFlow.first()
             if (!prefs.autoCheckOnLaunch) return@launch
-            val slug = GitHubUpdateChecker.normalizeRepoSlug(prefs.githubRepo) ?: return@launch
+            val slug = GitHubUpdateChecker.normalizeRepoSlug(BuildConfig.GITHUB_REPOSITORY) ?: return@launch
             _updateStatus.value = AppUpdateUiState.Checking
             val result = GitHubUpdateChecker.checkForUpdates(slug, BuildConfig.VERSION_NAME)
             updatePreferencesRepository.recordCheckedNow()
@@ -694,18 +717,13 @@ class WidgetStudioViewModel(
         }
     }
 
-    fun checkForUpdatesNow(repoOverride: String? = null) {
+    fun checkForUpdatesNow() {
         if (_updateStatus.value is AppUpdateUiState.Checking) return
         viewModelScope.launch {
-            val rawRepo = repoOverride?.trim()
-                ?: updatePreferencesRepository.preferencesFlow.first().githubRepo
-            val normalizedSlug = GitHubUpdateChecker.normalizeRepoSlug(rawRepo)
+            val normalizedSlug = GitHubUpdateChecker.normalizeRepoSlug(BuildConfig.GITHUB_REPOSITORY)
             if (normalizedSlug == null) {
                 _updateStatus.value = AppUpdateUiState.RepoNotConfigured
                 return@launch
-            }
-            if (repoOverride != null) {
-                updatePreferencesRepository.setGithubRepo(normalizedSlug)
             }
             _updateStatus.value = AppUpdateUiState.Checking
             val result = GitHubUpdateChecker.checkForUpdates(normalizedSlug, BuildConfig.VERSION_NAME)
@@ -728,9 +746,8 @@ class WidgetStudioViewModel(
         }
     }
 
-    fun saveUpdatePreferences(repoInput: String, autoCheckOnLaunch: Boolean) {
+    fun saveUpdatePreferences(autoCheckOnLaunch: Boolean) {
         viewModelScope.launch {
-            updatePreferencesRepository.setGithubRepo(repoInput)
             updatePreferencesRepository.setAutoCheckOnLaunch(autoCheckOnLaunch)
         }
     }

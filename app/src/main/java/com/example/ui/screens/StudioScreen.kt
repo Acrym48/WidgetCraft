@@ -115,6 +115,7 @@ fun StudioScreen(
     onHtmlChange: (String) -> Unit,
     onCssChange: (String) -> Unit,
     onJsChange: (String) -> Unit,
+    onPhpChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
     onRefreshIntervalMillisChange: (Long) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
@@ -143,8 +144,11 @@ fun StudioScreen(
                 htmlCode = editorState.htmlCode,
                 cssCode = editorState.cssCode,
                 jsCode = editorState.jsCode,
+                phpCode = editorState.phpCode,
                 useMaterialTokens = editorState.useMaterialTokens,
-                colorScheme = colorScheme
+                colorScheme = colorScheme,
+                widgetTitle = editorState.title,
+                widgetSize = editorState.sizePreset.rawValue
             )
         )
     }
@@ -153,6 +157,9 @@ fun StudioScreen(
         editorState.htmlCode,
         editorState.cssCode,
         editorState.jsCode,
+        editorState.phpCode,
+        editorState.title,
+        editorState.sizePreset,
         editorState.useMaterialTokens,
         editorState.autoRun,
         colorScheme
@@ -163,8 +170,11 @@ fun StudioScreen(
                 htmlCode = editorState.htmlCode,
                 cssCode = editorState.cssCode,
                 jsCode = editorState.jsCode,
+                phpCode = editorState.phpCode,
                 useMaterialTokens = editorState.useMaterialTokens,
-                colorScheme = colorScheme
+                colorScheme = colorScheme,
+                widgetTitle = editorState.title,
+                widgetSize = editorState.sizePreset.rawValue
             )
         }
     }
@@ -174,8 +184,11 @@ fun StudioScreen(
             htmlCode = editorState.htmlCode,
             cssCode = editorState.cssCode,
             jsCode = editorState.jsCode,
+            phpCode = editorState.phpCode,
             useMaterialTokens = editorState.useMaterialTokens,
-            colorScheme = colorScheme
+            colorScheme = colorScheme,
+            widgetTitle = editorState.title,
+            widgetSize = editorState.sizePreset.rawValue
         )
     }
 
@@ -274,6 +287,7 @@ fun StudioScreen(
                     onHtmlChange = onHtmlChange,
                     onCssChange = onCssChange,
                     onJsChange = onJsChange,
+                    onPhpChange = onPhpChange,
                     onSizePresetChange = onSizePresetChange,
                     onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                     onMaterialTokensChange = onMaterialTokensChange,
@@ -331,6 +345,7 @@ fun StudioScreen(
                     onHtmlChange = onHtmlChange,
                     onCssChange = onCssChange,
                     onJsChange = onJsChange,
+                    onPhpChange = onPhpChange,
                     onSizePresetChange = onSizePresetChange,
                     onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                     onMaterialTokensChange = onMaterialTokensChange,
@@ -713,7 +728,7 @@ private fun AiAssistantBottomSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Изменить текущий код", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Передаёт текущие HTML, CSS и JS в контекст модели",
+                        "Передаёт текущие HTML, CSS, JS и PHP в контекст модели",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -774,6 +789,7 @@ private fun CodeEditorPanel(
     onHtmlChange: (String) -> Unit,
     onCssChange: (String) -> Unit,
     onJsChange: (String) -> Unit,
+    onPhpChange: (String) -> Unit,
     onSizePresetChange: (WidgetSizePreset) -> Unit,
     onRefreshIntervalMillisChange: (Long) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
@@ -842,6 +858,16 @@ private fun CodeEditorPanel(
                         snippets = JS_SNIPPETS,
                         onInsertSnippet = onInsertSnippet,
                         editorTag = "code_editor_js"
+                    )
+                }
+
+                StudioCodeTab.PHP -> {
+                    CodeEditorWorkspace(
+                        code = editorState.phpCode,
+                        onCodeChange = onPhpChange,
+                        snippets = PHP_SNIPPETS,
+                        onInsertSnippet = onInsertSnippet,
+                        editorTag = "code_editor_php"
                     )
                 }
 
@@ -1243,7 +1269,7 @@ private fun ConsoleBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Консоль JavaScript", style = MaterialTheme.typography.titleLarge)
+                Text("Консоль JS и PHP", style = MaterialTheme.typography.titleLarge)
                 Row {
                     TextButton(onClick = onClear) {
                         Icon(Icons.Rounded.ClearAll, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1263,7 +1289,7 @@ private fun ConsoleBottomSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Пока нет сообщений. Используйте console.log(...) в JS-коде виджета.",
+                        text = "Пока нет сообщений. Используйте console.log(...) в JS или error_log(...) в PHP.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -1354,7 +1380,7 @@ private fun MaterialTokensBottomSheet(
                         onClick = {
                             val cssVar = "var($tokenName)"
                             clipboard.setText(AnnotatedString(cssVar))
-                            if (activeTab == StudioCodeTab.CSS || activeTab == StudioCodeTab.HTML) {
+                            if (activeTab == StudioCodeTab.CSS || activeTab == StudioCodeTab.HTML || activeTab == StudioCodeTab.PHP) {
                                 onInsertToken(cssVar)
                             }
                             onCopied(cssVar)
@@ -1423,4 +1449,12 @@ private val JS_SNIPPETS = listOf(
     "onClick" to "\n.addEventListener('click', () => {\n  \n});",
     "setInterval" to "\nsetInterval(() => {\n  \n}, 1000);",
     "console.log" to "\nconsole.log('');"
+)
+
+private val PHP_SNIPPETS = listOf(
+    "<?php ?>" to "<?php\n\n?>",
+    "<?= ?>" to "<?= \$value ?>",
+    "echo" to "\necho \"\";",
+    "date('H:i')" to "date('H:i')",
+    "foreach" to "\nforeach (\$items as \$item) {\n  echo htmlspecialchars(\$item);\n}"
 )

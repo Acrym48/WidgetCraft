@@ -181,6 +181,7 @@ private data class FullscreenWidgetData(
     val htmlCode: String,
     val cssCode: String,
     val jsCode: String,
+    val phpCode: String = "",
     val sizePreset: WidgetSizePreset,
     val useMaterialTokens: Boolean,
     val project: WidgetProject? = null
@@ -192,6 +193,7 @@ private data class PendingArchiveExport(
     val htmlCode: String,
     val cssCode: String,
     val jsCode: String,
+    val phpCode: String = "",
     val sizePreset: WidgetSizePreset,
     val useMaterialTokens: Boolean,
     val refreshIntervalMillis: Long,
@@ -338,6 +340,7 @@ private fun WidgetCraftMainShell(
                         htmlCode = pending.htmlCode,
                         cssCode = pending.cssCode,
                         jsCode = pending.jsCode,
+                        phpCode = pending.phpCode,
                         sizePreset = pending.sizePreset,
                         useMaterialTokens = pending.useMaterialTokens,
                         createdAtMillis = pending.createdAtMillis,
@@ -358,6 +361,7 @@ private fun WidgetCraftMainShell(
         htmlCode: String,
         cssCode: String,
         jsCode: String,
+        phpCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
         refreshIntervalMillis: Long,
@@ -370,6 +374,7 @@ private fun WidgetCraftMainShell(
             htmlCode = htmlCode,
             cssCode = cssCode,
             jsCode = jsCode,
+            phpCode = phpCode,
             sizePreset = sizePreset,
             useMaterialTokens = useMaterialTokens,
             refreshIntervalMillis = refreshIntervalMillis,
@@ -385,6 +390,7 @@ private fun WidgetCraftMainShell(
         htmlCode: String,
         cssCode: String,
         jsCode: String,
+        phpCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
         refreshIntervalMillis: Long,
@@ -396,11 +402,17 @@ private fun WidgetCraftMainShell(
             sizePreset = sizePreset,
             useMaterialTokens = useMaterialTokens,
             createdAtMillis = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
-            refreshIntervalMillis = refreshIntervalMillis
+            refreshIntervalMillis = refreshIntervalMillis,
+            includePhp = phpCode.isNotBlank()
         )
         val shareText = buildString {
             appendLine("=== manifest.json ===")
             appendLine(manifestJson)
+            if (phpCode.isNotBlank()) {
+                appendLine()
+                appendLine("=== index.php ===")
+                appendLine(phpCode)
+            }
             appendLine()
             appendLine("=== index.html ===")
             appendLine(htmlCode)
@@ -425,6 +437,7 @@ private fun WidgetCraftMainShell(
         htmlCode: String,
         cssCode: String,
         jsCode: String,
+        phpCode: String,
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean
     ) {
@@ -437,7 +450,9 @@ private fun WidgetCraftMainShell(
                 jsCode = jsCode,
                 sizePreset = sizePreset,
                 useMaterialTokens = useMaterialTokens,
-                colorScheme = colorScheme
+                colorScheme = colorScheme,
+                phpCode = phpCode,
+                widgetTitle = title
             )
             if (renderResult.isFailure) {
                 snackbarHostState.showSnackbar("Не удалось подготовить виджет к закреплению")
@@ -501,9 +516,9 @@ private fun WidgetCraftMainShell(
         GitHubUpdatesBottomSheet(
             updatePrefs = updatePrefs,
             updateStatus = updateStatus,
-            onCheckNow = { repoInput, autoCheck ->
-                viewModel.saveUpdatePreferences(repoInput, autoCheck)
-                viewModel.checkForUpdatesNow(repoInput)
+            onCheckNow = { autoCheck ->
+                viewModel.saveUpdatePreferences(autoCheck)
+                viewModel.checkForUpdatesNow()
             },
             onSaveSettings = viewModel::saveUpdatePreferences,
             onOpenUpdatePopup = { release ->
@@ -821,6 +836,7 @@ private fun WidgetCraftMainShell(
                                         htmlCode = widget.htmlCode,
                                         cssCode = widget.cssCode,
                                         jsCode = widget.jsCode,
+                                        phpCode = widget.phpCode,
                                         sizePreset = widget.resolvedSizePreset(),
                                         useMaterialTokens = widget.useMaterialTokens,
                                         project = widget
@@ -851,6 +867,7 @@ private fun WidgetCraftMainShell(
                                         htmlCode = widget.htmlCode,
                                         cssCode = widget.cssCode,
                                         jsCode = widget.jsCode,
+                                        phpCode = widget.phpCode,
                                         sizePreset = widget.resolvedSizePreset(),
                                         useMaterialTokens = widget.useMaterialTokens,
                                         refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
@@ -864,6 +881,7 @@ private fun WidgetCraftMainShell(
                                         htmlCode = widget.htmlCode,
                                         cssCode = widget.cssCode,
                                         jsCode = widget.jsCode,
+                                        phpCode = widget.phpCode,
                                         sizePreset = widget.resolvedSizePreset(),
                                         useMaterialTokens = widget.useMaterialTokens
                                     )
@@ -893,6 +911,7 @@ private fun WidgetCraftMainShell(
                                 onHtmlChange = viewModel::updateHtmlCode,
                                 onCssChange = viewModel::updateCssCode,
                                 onJsChange = viewModel::updateJsCode,
+                                onPhpChange = viewModel::updatePhpCode,
                                 onSizePresetChange = viewModel::updateSizePreset,
                                 onRefreshIntervalMillisChange = viewModel::updateRefreshIntervalMillis,
                                 onMaterialTokensChange = viewModel::updateUseMaterialTokens,
@@ -917,7 +936,9 @@ private fun WidgetCraftMainShell(
                                                         jsCode = editorState.jsCode,
                                                         sizePreset = editorState.sizePreset,
                                                         useMaterialTokens = editorState.useMaterialTokens,
-                                                        colorScheme = colorScheme
+                                                        colorScheme = colorScheme,
+                                                        phpCode = editorState.phpCode,
+                                                        widgetTitle = editorState.title
                                                     )
                                                     WidgetCraftAppWidgetProvider.updateAllForLocalWidget(
                                                         context = context,
@@ -940,6 +961,7 @@ private fun WidgetCraftMainShell(
                                         htmlCode = editorState.htmlCode,
                                         cssCode = editorState.cssCode,
                                         jsCode = editorState.jsCode,
+                                        phpCode = editorState.phpCode,
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
                                         refreshIntervalMillis = editorState.refreshIntervalMillis,
@@ -953,6 +975,7 @@ private fun WidgetCraftMainShell(
                                         htmlCode = editorState.htmlCode,
                                         cssCode = editorState.cssCode,
                                         jsCode = editorState.jsCode,
+                                        phpCode = editorState.phpCode,
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
                                         refreshIntervalMillis = editorState.refreshIntervalMillis,
@@ -970,6 +993,7 @@ private fun WidgetCraftMainShell(
                                                     htmlCode = editorState.htmlCode,
                                                     cssCode = editorState.cssCode,
                                                     jsCode = editorState.jsCode,
+                                                    phpCode = editorState.phpCode,
                                                     sizePreset = editorState.sizePreset,
                                                     useMaterialTokens = editorState.useMaterialTokens
                                                 )
@@ -987,6 +1011,7 @@ private fun WidgetCraftMainShell(
                                             htmlCode = editorState.htmlCode,
                                             cssCode = editorState.cssCode,
                                             jsCode = editorState.jsCode,
+                                            phpCode = editorState.phpCode,
                                             sizePreset = editorState.sizePreset,
                                             useMaterialTokens = editorState.useMaterialTokens
                                         )
@@ -998,6 +1023,7 @@ private fun WidgetCraftMainShell(
                                         htmlCode = editorState.htmlCode,
                                         cssCode = editorState.cssCode,
                                         jsCode = editorState.jsCode,
+                                        phpCode = editorState.phpCode,
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens
                                     )
@@ -1048,6 +1074,7 @@ private fun WidgetCraftMainShell(
                                                 htmlCode = template.htmlCode,
                                                 cssCode = template.cssCode,
                                                 jsCode = template.jsCode,
+                                                phpCode = template.phpCode,
                                                 sizePreset = template.sizePreset,
                                                 useMaterialTokens = true
                                             )
@@ -1064,6 +1091,7 @@ private fun WidgetCraftMainShell(
                                         htmlCode = template.htmlCode,
                                         cssCode = template.cssCode,
                                         jsCode = template.jsCode,
+                                        phpCode = template.phpCode,
                                         sizePreset = template.sizePreset,
                                         useMaterialTokens = true
                                     )
@@ -1525,8 +1553,11 @@ private fun FullscreenWidgetPreviewDialog(
             htmlCode = data.htmlCode,
             cssCode = data.cssCode,
             jsCode = data.jsCode,
+            phpCode = data.phpCode,
             useMaterialTokens = data.useMaterialTokens,
-            colorScheme = colorScheme
+            colorScheme = colorScheme,
+            widgetTitle = data.title,
+            widgetSize = data.sizePreset.rawValue
         )
     }
 
@@ -1809,16 +1840,13 @@ private fun UpdateAvailableDialog(
 private fun GitHubUpdatesBottomSheet(
     updatePrefs: UpdatePreferences,
     updateStatus: AppUpdateUiState,
-    onCheckNow: (repoInput: String, autoCheckOnLaunch: Boolean) -> Unit,
-    onSaveSettings: (repoInput: String, autoCheckOnLaunch: Boolean) -> Unit,
+    onCheckNow: (autoCheckOnLaunch: Boolean) -> Unit,
+    onSaveSettings: (autoCheckOnLaunch: Boolean) -> Unit,
     onOpenUpdatePopup: (GitHubReleaseInfo) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var repoInput by remember(updatePrefs.githubRepo) { mutableStateOf(updatePrefs.githubRepo) }
     var autoCheck by remember(updatePrefs.autoCheckOnLaunch) { mutableStateOf(updatePrefs.autoCheckOnLaunch) }
-
-    val normalizedPreview = remember(repoInput) { GitHubUpdateChecker.normalizeRepoSlug(repoInput) }
-    val showRepoFormatError = repoInput.isNotBlank() && normalizedPreview == null
+    val configuredRepo = remember { GitHubUpdateChecker.normalizeRepoSlug(BuildConfig.GITHUB_REPOSITORY) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1867,28 +1895,6 @@ private fun GitHubUpdatesBottomSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = repoInput,
-                onValueChange = { repoInput = it },
-                label = { Text("Репозиторий GitHub (owner/repo)") },
-                placeholder = { Text("username/WidgetCraft или https://github.com/...") },
-                singleLine = true,
-                isError = showRepoFormatError,
-                supportingText = {
-                    Text(
-                        when {
-                            showRepoFormatError -> "Введите в формате owner/repo или ссылку на GitHub"
-                            normalizedPreview != null -> "Источник релизов: github.com/$normalizedPreview"
-                            else -> "Для сборок из GitHub Actions подставляется автоматически"
-                        }
-                    )
-                },
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("updates_repo_input")
-            )
-
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1913,7 +1919,7 @@ private fun GitHubUpdatesBottomSheet(
                         checked = autoCheck,
                         onCheckedChange = { checked ->
                             autoCheck = checked
-                            onSaveSettings(repoInput, checked)
+                            onSaveSettings(checked)
                         }
                     )
                 }
@@ -1981,7 +1987,7 @@ private fun GitHubUpdatesBottomSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Укажите репозиторий GitHub (например, user/WidgetCraft), чтобы проверять обновления.",
+                            text = "Источник релизов задаётся при сборке приложения.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(14.dp)
@@ -2010,8 +2016,8 @@ private fun GitHubUpdatesBottomSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Button(
-                onClick = { onCheckNow(repoInput, autoCheck) },
-                enabled = updateStatus !is AppUpdateUiState.Checking && !showRepoFormatError,
+                onClick = { onCheckNow(autoCheck) },
+                enabled = updateStatus !is AppUpdateUiState.Checking && configuredRepo != null,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
