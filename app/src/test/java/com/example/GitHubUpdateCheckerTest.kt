@@ -123,4 +123,27 @@ class GitHubUpdateCheckerTest {
         assertFalse(GitHubUpdateChecker.isAllowedGitHubHttpsUrl("https://notgithub.com/a/b"))
         assertFalse(GitHubUpdateChecker.isAllowedGitHubHttpsUrl("javascript:alert(1)"))
     }
+
+    @Test
+    fun apkDownloaderHelpers_sanitizeNamesAndVerifyZipMagicAndHttpsRedirects() {
+        assertEquals(
+            "WidgetCraft-v1.0.15-release.apk",
+            com.example.data.ApkUpdateDownloader.sanitizeApkFileName(
+                "../../evil/WidgetCraft-v1.0.15-release.apk",
+                "v1.0.15"
+            )
+        )
+        assertEquals(
+            "WidgetCraft-v1.0.15.apk",
+            com.example.data.ApkUpdateDownloader.sanitizeApkFileName(null, "v1.0.15")
+        )
+
+        val validApkHeader = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+        val htmlErrorHeader = "<!DO".toByteArray()
+        assertTrue(com.example.data.ApkUpdateDownloader.hasZipApkMagicHeader(validApkHeader, 4))
+        assertFalse(com.example.data.ApkUpdateDownloader.hasZipApkMagicHeader(htmlErrorHeader, 4))
+
+        assertTrue(com.example.data.ApkUpdateDownloader.isSafeRedirectUrl("https://objects.githubusercontent.com/file.apk"))
+        assertFalse(com.example.data.ApkUpdateDownloader.isSafeRedirectUrl("http://objects.githubusercontent.com/file.apk"))
+    }
 }

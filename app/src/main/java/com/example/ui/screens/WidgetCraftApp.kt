@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
@@ -84,12 +86,14 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -133,6 +137,8 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.AiPreferencesRepository
 import com.example.data.AiWidgetService
+import com.example.data.ApkDownloadState
+import com.example.data.ApkUpdateDownloader
 import com.example.data.GitHubReleaseInfo
 import com.example.data.GitHubUpdateChecker
 import com.example.data.ThemePreferences
@@ -147,6 +153,7 @@ import com.example.model.AiPreset
 import com.example.model.AiProviderConfig
 import com.example.model.WidgetProject
 import com.example.model.WidgetSizePreset
+import com.example.ui.components.ReleaseNotesMarkdown
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MaterialYouPalette
 import com.example.ui.theme.ThemeMode
@@ -282,6 +289,7 @@ private fun WidgetCraftMainShell(
     val updatePrefs by viewModel.updatePrefs.collectAsStateWithLifecycle()
     val updateStatus by viewModel.updateStatus.collectAsStateWithLifecycle()
     val pendingUpdatePopup by viewModel.showUpdatePopup.collectAsStateWithLifecycle()
+    val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
 
     var currentDestination by remember { mutableStateOf(AppDestination.WIDGETS) }
     var showThemeSheet by remember { mutableStateOf(false) }
@@ -293,6 +301,68 @@ private fun WidgetCraftMainShell(
     var pendingArchiveExport by remember { mutableStateOf<PendingArchiveExport?>(null) }
     var pendingCollectionExport by remember { mutableStateOf<List<WidgetProject>?>(null) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
+    var pendingInstallPathAfterPermission by remember { mutableStateOf<String?>(null) }
+    var autoLaunchedApkPath by remember { mutableStateOf<String?>(null) }
+    var canInstallPackages by remember { mutableStateOf(ApkUpdateDownloader.canRequestPackageInstalls(context)) }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val granted = ApkUpdateDownloader.canRequestPackageInstalls(context)
+        canInstallPackages = granted
+        val targetPath = pendingInstallPathAfterPermission
+        pendingInstallPathAfterPermission = null
+        if (granted && targetPath != null) {
+            ApkUpdateDownloader.launchApkInstaller(context, targetPath).onFailure {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Не удалось открыть установщик APK")
+                }
+            }
+        } else if (!granted && targetPath != null) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Разрешите установку приложений из WidgetCraft для обновления")
+            }
+        }
+    }
+
+    fun triggerApkInstall(apkFilePath: String) {
+        val allowed = ApkUpdateDownloader.canRequestPackageInstalls(context)
+        canInstallPackages = allowed
+        if (allowed) {
+            ApkUpdateDownloader.launchApkInstaller(context, apkFilePath).onFailure {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Не удалось открыть установщик APK")
+                }
+            }
+        } else {
+            pendingInstallPathAfterPermission = apkFilePath
+            runCatching {
+                installPermissionLauncher.launch(
+                    ApkUpdateDownloader.createUnknownSourcesSettingsIntent(context)
+                )
+            }.onFailure {
+                pendingInstallPathAfterPermission = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("Откройте настройки безопасности и разрешите установку APK")
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(apkDownloadState, pendingUpdatePopup) {
+        val ready = apkDownloadState as? ApkDownloadState.ReadyToInstall ?: return@LaunchedEffect
+        val popup = pendingUpdatePopup ?: return@LaunchedEffect
+        if (ready.tagName == popup.tagName && autoLaunchedApkPath != ready.apkFilePath) {
+            autoLaunchedApkPath = ready.apkFilePath
+            val allowed = ApkUpdateDownloader.canRequestPackageInstalls(context)
+            canInstallPackages = allowed
+            if (allowed) {
+                ApkUpdateDownloader.launchApkInstaller(context, ready.apkFilePath).onFailure {
+                    snackbarHostState.showSnackbar("Не удалось открыть установщик APK")
+                }
+            }
+        }
+    }
 
     fun navigateByScreenRoute(screen: String) {
         currentDestination = when (screen.trim().lowercase()) {
@@ -671,11 +741,23 @@ private fun WidgetCraftMainShell(
         UpdateAvailableDialog(
             release = release,
             currentVersion = BuildConfig.VERSION_NAME,
+            downloadState = apkDownloadState,
+            canInstallPackages = canInstallPackages,
             onDownload = {
-                val targetUrl = release.apkDownloadUrl ?: release.htmlUrl
-                if (!openSafeGitHubUrl(context, targetUrl)) {
+                if (release.apkDownloadUrl != null) {
+                    viewModel.startApkDownload(context, release)
+                } else if (!openSafeGitHubUrl(context, release.htmlUrl)) {
                     scope.launch {
-                        snackbarHostState.showSnackbar("Не удалось открыть ссылку на обновление")
+                        snackbarHostState.showSnackbar("Не удалось открыть ссылку на релиз")
+                    }
+                }
+            },
+            onCancelDownload = viewModel::cancelApkDownload,
+            onInstallApk = { apkPath -> triggerApkInstall(apkPath) },
+            onOpenUrl = { url ->
+                if (!openSafeGitHubUrl(context, url)) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Небезопасная или недоступная ссылка")
                     }
                 }
             },
@@ -1950,13 +2032,29 @@ private fun formatIsoReleaseDate(iso: String): String {
 private fun UpdateAvailableDialog(
     release: GitHubReleaseInfo,
     currentVersion: String,
+    downloadState: ApkDownloadState,
+    canInstallPackages: Boolean,
     onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallApk: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onOpenReleasePage: () -> Unit,
     onSkipVersion: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val publishedDate = remember(release.publishedAtIso) { formatIsoReleaseDate(release.publishedAtIso) }
     val sizeLabel = remember(release.apkSizeBytes) { GitHubUpdateChecker.formatBytesLabel(release.apkSizeBytes) }
+    val activeDownloadState = remember(downloadState, release.tagName) {
+        when (downloadState) {
+            is ApkDownloadState.Downloading ->
+                if (downloadState.tagName == release.tagName) downloadState else ApkDownloadState.Idle
+            is ApkDownloadState.ReadyToInstall ->
+                if (downloadState.tagName == release.tagName) downloadState else ApkDownloadState.Idle
+            is ApkDownloadState.Error ->
+                if (downloadState.tagName == release.tagName) downloadState else ApkDownloadState.Idle
+            ApkDownloadState.Idle -> ApkDownloadState.Idle
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1974,6 +2072,7 @@ private fun UpdateAvailableDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -2034,65 +2133,251 @@ private fun UpdateAvailableDialog(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .heightIn(min = 110.dp, max = 215.dp)
+                        .testTag("update_release_notes_container")
                 ) {
-                    Text(
-                        text = release.releaseNotes.ifBlank {
-                            "Опубликован новый релиз в репозитории GitHub. Нажмите «Скачать APK», чтобы получить актуальную сборку."
+                    ReleaseNotesMarkdown(
+                        markdown = release.releaseNotes.ifBlank {
+                            "Опубликован новый релиз в репозитории GitHub. Нажмите **Скачать APK**, чтобы установить обновление прямо в приложении."
                         },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        onOpenUrl = onOpenUrl,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(14.dp)
                     )
                 }
 
-                if (!release.apkFileName.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                when (val state = activeDownloadState) {
+                    is ApkDownloadState.Downloading -> {
+                        val total = state.totalBytes?.takeIf { it > 0L }
+                        val progressFraction = total?.let {
+                            (state.downloadedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f)
+                        }
+                        val downloadedLabel = GitHubUpdateChecker.formatBytesLabel(state.downloadedBytes) ?: "0 КБ"
+                        val totalLabel = GitHubUpdateChecker.formatBytesLabel(total)
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_download_progress_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Скачивание ${state.fileName}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (progressFraction != null) {
+                                        Text(
+                                            text = "${(progressFraction * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                                if (progressFraction != null) {
+                                    LinearProgressIndicator(
+                                        progress = { progressFraction },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                    )
+                                }
+                                Text(
+                                    text = if (totalLabel != null) {
+                                        "$downloadedLabel из $totalLabel"
+                                    } else {
+                                        "Загружено: $downloadedLabel"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onCancelDownload,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_cancel_download_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Отменить загрузку")
+                        }
+                    }
+
+                    is ApkDownloadState.ReadyToInstall -> {
+                        val readySizeLabel = GitHubUpdateChecker.formatBytesLabel(state.fileSizeBytes) ?: sizeLabel
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_ready_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("APK загружен: ${state.fileName}")
+                                            if (readySizeLabel != null) append(" · $readySizeLabel")
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                if (!canInstallPackages) {
+                                    Text(
+                                        text = "Нажмите кнопку ниже и разрешите установку обновлений из WidgetCraft в настройках Android.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = { onInstallApk(state.apkFilePath) },
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_install_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.InstallMobile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (canInstallPackages) "Установить обновление" else "Разрешить и установить")
+                        }
+                    }
+
+                    is ApkDownloadState.Error -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+
+                        Button(
+                            onClick = onDownload,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_retry_download_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Повторить загрузку")
+                        }
+                    }
+
+                    ApkDownloadState.Idle -> {
+                        if (!release.apkFileName.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(release.apkFileName)
+                                            if (sizeLabel != null) append(" · $sizeLabel")
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = onDownload,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_download_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Download,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text(
-                                text = buildString {
-                                    append(release.apkFileName)
-                                    if (sizeLabel != null) append(" · $sizeLabel")
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (release.apkDownloadUrl != null) "Скачать APK в приложении" else "Открыть релиз")
                         }
                     }
-                }
-
-                Button(
-                    onClick = onDownload,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("update_download_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (release.apkDownloadUrl != null) "Скачать APK" else "Открыть релиз")
                 }
 
                 if (release.apkDownloadUrl != null) {

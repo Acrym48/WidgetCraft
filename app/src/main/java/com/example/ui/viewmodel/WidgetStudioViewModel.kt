@@ -1,11 +1,14 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.AiPreferencesRepository
 import com.example.data.AiWidgetService
+import com.example.data.ApkDownloadState
+import com.example.data.ApkUpdateDownloader
 import com.example.data.GitHubReleaseInfo
 import com.example.data.GitHubUpdateChecker
 import com.example.data.ImportedWidgetArchive
@@ -22,6 +25,7 @@ import com.example.model.WidgetSizePreset
 import com.example.model.WidgetTemplate
 import com.example.ui.editor.CssResizeAdapter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -242,6 +246,9 @@ class WidgetStudioViewModel(
     private val _showUpdatePopup = MutableStateFlow<GitHubReleaseInfo?>(null)
     val showUpdatePopup: StateFlow<GitHubReleaseInfo?> = _showUpdatePopup.asStateFlow()
 
+    private val _apkDownloadState = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
+    val apkDownloadState: StateFlow<ApkDownloadState> = _apkDownloadState.asStateFlow()
+
     private val _editorState = MutableStateFlow(EditorDraftState())
     val editorState: StateFlow<EditorDraftState> = _editorState.asStateFlow()
 
@@ -254,6 +261,7 @@ class WidgetStudioViewModel(
     private var consoleIdSeq = 0L
     private var snapshotIdSeq = 0L
     private var hasAutoCheckedUpdates = false
+    private var apkDownloadJob: Job? = null
     private val undoStack = ArrayDeque<EditorDraftState>()
     private val redoStack = ArrayDeque<EditorDraftState>()
     private var lastEditUndoPushMs = 0L
@@ -1108,6 +1116,16 @@ class WidgetStudioViewModel(
     }
 
     fun openUpdatePopup(release: GitHubReleaseInfo) {
+        val currentState = _apkDownloadState.value
+        val activeTag = when (currentState) {
+            is ApkDownloadState.Downloading -> currentState.tagName
+            is ApkDownloadState.ReadyToInstall -> currentState.tagName
+            is ApkDownloadState.Error -> currentState.tagName
+            ApkDownloadState.Idle -> null
+        }
+        if (activeTag != null && activeTag != release.tagName && currentState !is ApkDownloadState.Downloading) {
+            _apkDownloadState.value = ApkDownloadState.Idle
+        }
         _showUpdatePopup.value = release
     }
 
@@ -1117,9 +1135,82 @@ class WidgetStudioViewModel(
 
     fun skipUpdateVersion(tagName: String) {
         _showUpdatePopup.value = null
+        cancelApkDownload()
         viewModelScope.launch {
             updatePreferencesRepository.setSkippedTag(tagName)
         }
+    }
+
+    fun startApkDownload(context: Context, release: GitHubReleaseInfo) {
+        val downloadUrl = release.apkDownloadUrl
+        if (downloadUrl.isNullOrBlank()) {
+            _apkDownloadState.value = ApkDownloadState.Error(
+                tagName = release.tagName,
+                message = "В релизе ${release.tagName} не найден APK-файл для скачивания"
+            )
+            return
+        }
+
+        val current = _apkDownloadState.value
+        if (current is ApkDownloadState.Downloading && current.tagName == release.tagName) {
+            return
+        }
+
+        apkDownloadJob?.cancel()
+        val appContext = context.applicationContext
+        val displayFileName = release.apkFileName?.takeIf { it.isNotBlank() }
+            ?: "WidgetCraft-${release.tagName}.apk"
+
+        _apkDownloadState.value = ApkDownloadState.Downloading(
+            tagName = release.tagName,
+            fileName = displayFileName,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes
+        )
+
+        apkDownloadJob = viewModelScope.launch {
+            try {
+                val result = ApkUpdateDownloader.downloadReleaseApk(
+                    context = appContext,
+                    release = release,
+                    onProgress = { downloaded, total ->
+                        _apkDownloadState.value = ApkDownloadState.Downloading(
+                            tagName = release.tagName,
+                            fileName = displayFileName,
+                            downloadedBytes = downloaded,
+                            totalBytes = total
+                        )
+                    }
+                )
+                result.fold(
+                    onSuccess = { apkFile ->
+                        _apkDownloadState.value = ApkDownloadState.ReadyToInstall(
+                            tagName = release.tagName,
+                            fileName = apkFile.name,
+                            apkFilePath = apkFile.absolutePath,
+                            fileSizeBytes = apkFile.length()
+                        )
+                    },
+                    onFailure = { err ->
+                        Log.w(TAG, "APK download failed", err)
+                        _apkDownloadState.value = ApkDownloadState.Error(
+                            tagName = release.tagName,
+                            message = err.localizedMessage ?: "Не удалось скачать APK"
+                        )
+                    }
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                apkDownloadJob = null
+            }
+        }
+    }
+
+    fun cancelApkDownload() {
+        apkDownloadJob?.cancel()
+        apkDownloadJob = null
+        _apkDownloadState.value = ApkDownloadState.Idle
     }
 
     private companion object {
