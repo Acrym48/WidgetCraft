@@ -611,11 +611,14 @@ private fun StudioActionBar(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 FilledTonalIconButton(
                     onClick = onManualRun,
@@ -667,16 +670,6 @@ private fun StudioActionBar(
                         contentDescription = "Полноэкранный режим"
                     )
                 }
-
-                IconButton(
-                    onClick = onExport,
-                    modifier = Modifier.testTag("studio_export_wcr_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Экспорт в .wcr"
-                    )
-                }
             }
 
             Button(
@@ -705,7 +698,9 @@ private fun StudioActionBar(
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (editorState.editingWidgetId == null) "Сохранить" else if (editorState.isDirty) "Обновить" else "Сохранено"
+                    text = if (editorState.editingWidgetId == null) "Сохранить" else if (editorState.isDirty) "Обновить" else "Сохранено",
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -839,6 +834,20 @@ private fun StudioActionBar(
                     },
                     label = { Text("Копировать HTML") },
                     modifier = Modifier.testTag("studio_copy_full_html_button")
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onExport,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Экспорт .wcr") },
+                    modifier = Modifier.testTag("studio_export_wcr_button")
                 )
             }
         }

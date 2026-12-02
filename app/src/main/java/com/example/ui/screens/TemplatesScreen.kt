@@ -277,7 +277,7 @@ private fun TemplateCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("В студию")
+                    Text("В студию", maxLines = 1, softWrap = false)
                 }
                 FilledTonalButton(
                     onClick = onClone,
@@ -290,7 +290,7 @@ private fun TemplateCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Сохранить")
+                    Text("Сохранить", maxLines = 1, softWrap = false)
                 }
             }
         }
