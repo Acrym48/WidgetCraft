@@ -20,6 +20,7 @@ import com.example.model.WidgetProject
 import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetSizePreset
 import com.example.model.WidgetTemplate
+import com.example.ui.editor.CssResizeAdapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -143,6 +144,26 @@ document.getElementById('tapBtn').addEventListener('click', () => {
 });
 """.trimIndent()
 
+data class EditorVersionSnapshot(
+    val id: Long,
+    val timestampMillis: Long,
+    val label: String,
+    val title: String,
+    val description: String,
+    val htmlCode: String,
+    val cssCode: String,
+    val jsCode: String,
+    val phpCode: String,
+    val sizePreset: WidgetSizePreset,
+    val useMaterialTokens: Boolean,
+    val refreshIntervalMillis: Long,
+    val paletteOverride: String,
+    val backgroundAlpha: Float,
+    val backgroundColorHex: String,
+    val shadowElevationDp: Float,
+    val phpAutoescape: Boolean
+)
+
 data class EditorDraftState(
     val editingWidgetId: Long? = null,
     val title: String = "Мой виджет",
@@ -155,13 +176,21 @@ data class EditorDraftState(
     val favorite: Boolean = false,
     val useMaterialTokens: Boolean = true,
     val refreshIntervalMillis: Long = 0L,
+    val paletteOverride: String = "",
+    val backgroundAlpha: Float = 1.0f,
+    val backgroundColorHex: String = "",
+    val shadowElevationDp: Float = 0.0f,
+    val phpAutoescape: Boolean = true,
     val activeTab: StudioCodeTab = StudioCodeTab.HTML,
     val autoRun: Boolean = true,
     val runRevision: Int = 1,
     val isDirty: Boolean = false,
     val isSaving: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val consoleLogs: List<ConsoleEntry> = emptyList()
+    val consoleLogs: List<ConsoleEntry> = emptyList(),
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val versionHistory: List<EditorVersionSnapshot> = emptyList()
 )
 
 class WidgetStudioViewModel(
@@ -223,7 +252,78 @@ class WidgetStudioViewModel(
     val activeFilter: StateFlow<DashboardFilter> = _activeFilter.asStateFlow()
 
     private var consoleIdSeq = 0L
+    private var snapshotIdSeq = 0L
     private var hasAutoCheckedUpdates = false
+    private val undoStack = ArrayDeque<EditorDraftState>()
+    private val redoStack = ArrayDeque<EditorDraftState>()
+    private var lastEditUndoPushMs = 0L
+
+    private fun clearUndoRedoStacks() {
+        undoStack.clear()
+        redoStack.clear()
+        lastEditUndoPushMs = 0L
+    }
+
+    private fun toVersionSnapshot(
+        state: EditorDraftState,
+        label: String,
+        timestampMillis: Long = System.currentTimeMillis()
+    ): EditorVersionSnapshot {
+        snapshotIdSeq += 1
+        return EditorVersionSnapshot(
+            id = snapshotIdSeq,
+            timestampMillis = timestampMillis,
+            label = label,
+            title = state.title,
+            description = state.description,
+            htmlCode = state.htmlCode,
+            cssCode = state.cssCode,
+            jsCode = state.jsCode,
+            phpCode = state.phpCode,
+            sizePreset = state.sizePreset,
+            useMaterialTokens = state.useMaterialTokens,
+            refreshIntervalMillis = state.refreshIntervalMillis,
+            paletteOverride = state.paletteOverride,
+            backgroundAlpha = state.backgroundAlpha,
+            backgroundColorHex = state.backgroundColorHex,
+            shadowElevationDp = state.shadowElevationDp,
+            phpAutoescape = state.phpAutoescape
+        )
+    }
+
+    private fun applyDraftMutation(
+        coalesceTyping: Boolean = false,
+        versionLabel: String? = null,
+        transform: (EditorDraftState) -> EditorDraftState
+    ) {
+        val current = _editorState.value
+        val now = System.currentTimeMillis()
+        val shouldPushUndo = !coalesceTyping ||
+            undoStack.isEmpty() ||
+            (now - lastEditUndoPushMs) >= UNDO_COALESCE_WINDOW_MS
+
+        if (shouldPushUndo) {
+            undoStack.addLast(current.copy(versionHistory = emptyList()))
+            if (undoStack.size > MAX_UNDO_STEPS) {
+                undoStack.removeFirst()
+            }
+            lastEditUndoPushMs = now
+        }
+        redoStack.clear()
+
+        val mutated = transform(current)
+        val nextHistory = if (versionLabel != null) {
+            (listOf(toVersionSnapshot(mutated, versionLabel, now)) + current.versionHistory)
+                .take(MAX_VERSION_HISTORY)
+        } else {
+            mutated.versionHistory
+        }
+        _editorState.value = mutated.copy(
+            canUndo = undoStack.isNotEmpty(),
+            canRedo = false,
+            versionHistory = nextHistory
+        )
+    }
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
@@ -234,7 +334,8 @@ class WidgetStudioViewModel(
     }
 
     fun startNewWidget() {
-        _editorState.value = EditorDraftState(
+        clearUndoRedoStacks()
+        val fresh = EditorDraftState(
             editingWidgetId = null,
             title = "Новый виджет",
             description = "Создан в WidgetCraft",
@@ -252,10 +353,14 @@ class WidgetStudioViewModel(
             isDirty = true,
             consoleLogs = emptyList()
         )
+        _editorState.value = fresh.copy(
+            versionHistory = listOf(toVersionSnapshot(fresh, "Новый виджет"))
+        )
     }
 
     fun openWidgetInStudio(widget: WidgetProject) {
-        _editorState.value = EditorDraftState(
+        clearUndoRedoStacks()
+        val opened = EditorDraftState(
             editingWidgetId = widget.id.takeIf { it > 0L },
             title = widget.title,
             description = widget.description,
@@ -267,6 +372,11 @@ class WidgetStudioViewModel(
             favorite = widget.favorite,
             useMaterialTokens = widget.useMaterialTokens,
             refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
+            paletteOverride = widget.paletteOverride,
+            backgroundAlpha = widget.backgroundAlpha.coerceIn(0f, 1f),
+            backgroundColorHex = widget.backgroundColorHex,
+            shadowElevationDp = widget.shadowElevationDp.coerceIn(0f, 24f),
+            phpAutoescape = widget.phpAutoescape,
             activeTab = StudioCodeTab.HTML,
             autoRun = _editorState.value.autoRun,
             runRevision = _editorState.value.runRevision + 1,
@@ -274,10 +384,14 @@ class WidgetStudioViewModel(
             createdAtMillis = widget.createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
             consoleLogs = emptyList()
         )
+        _editorState.value = opened.copy(
+            versionHistory = listOf(toVersionSnapshot(opened, "Открыто в студии"))
+        )
     }
 
     fun openTemplateInStudio(template: WidgetTemplate) {
-        _editorState.value = EditorDraftState(
+        clearUndoRedoStacks()
+        val opened = EditorDraftState(
             editingWidgetId = null,
             title = template.title,
             description = template.description,
@@ -294,6 +408,9 @@ class WidgetStudioViewModel(
             runRevision = _editorState.value.runRevision + 1,
             isDirty = true,
             consoleLogs = emptyList()
+        )
+        _editorState.value = opened.copy(
+            versionHistory = listOf(toVersionSnapshot(opened, "Шаблон: ${template.title}"))
         )
     }
 
@@ -334,7 +451,47 @@ class WidgetStudioViewModel(
                 favorite = false,
                 useMaterialTokens = widget.useMaterialTokens,
                 refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
-                phpCode = widget.phpCode
+                phpCode = widget.phpCode,
+                paletteOverride = widget.paletteOverride,
+                backgroundAlpha = widget.backgroundAlpha,
+                backgroundColorHex = widget.backgroundColorHex,
+                shadowElevationDp = widget.shadowElevationDp,
+                phpAutoescape = widget.phpAutoescape
+            )
+            onResult(result)
+        }
+    }
+
+    fun duplicateWidgetWithSize(
+        widget: WidgetProject,
+        targetPreset: WidgetSizePreset,
+        adaptCss: Boolean,
+        onResult: (Result<Long>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val sourcePreset = widget.resolvedSizePreset()
+            val nextCss = if (adaptCss) {
+                CssResizeAdapter.adaptCssForSizeChange(widget.cssCode, sourcePreset, targetPreset)
+            } else {
+                widget.cssCode
+            }
+            val copyTitle = "${widget.title} (${targetPreset.label})".take(WidgetRepository.MAX_TITLE_LEN)
+            val result = repository.createWidget(
+                title = copyTitle,
+                description = widget.description,
+                htmlCode = widget.htmlCode,
+                cssCode = nextCss,
+                jsCode = widget.jsCode,
+                sizePreset = targetPreset,
+                favorite = false,
+                useMaterialTokens = widget.useMaterialTokens,
+                refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
+                phpCode = widget.phpCode,
+                paletteOverride = widget.paletteOverride,
+                backgroundAlpha = widget.backgroundAlpha,
+                backgroundColorHex = widget.backgroundColorHex,
+                shadowElevationDp = widget.shadowElevationDp,
+                phpAutoescape = widget.phpAutoescape
             )
             onResult(result)
         }
@@ -356,7 +513,12 @@ class WidgetStudioViewModel(
                 useMaterialTokens = archive.useMaterialTokens,
                 refreshIntervalMillis = archive.refreshIntervalMillis,
                 createdAtMillis = archive.createdAtMillis,
-                phpCode = archive.phpCode
+                phpCode = archive.phpCode,
+                paletteOverride = archive.paletteOverride,
+                backgroundAlpha = archive.backgroundAlpha,
+                backgroundColorHex = archive.backgroundColorHex,
+                shadowElevationDp = archive.shadowElevationDp,
+                phpAutoescape = archive.phpAutoescape
             )
             createRes.fold(
                 onSuccess = { newId ->
@@ -374,6 +536,11 @@ class WidgetStudioViewModel(
                         refreshIntervalMinutes = (archive.refreshIntervalMillis / 60_000L).toInt(),
                         refreshIntervalSeconds = archive.refreshIntervalSeconds,
                         refreshIntervalMillis = archive.refreshIntervalMillis,
+                        paletteOverride = archive.paletteOverride,
+                        backgroundAlpha = archive.backgroundAlpha,
+                        backgroundColorHex = archive.backgroundColorHex,
+                        shadowElevationDp = archive.shadowElevationDp,
+                        phpAutoescape = archive.phpAutoescape,
                         createdAtMillis = archive.createdAtMillis,
                         updatedAtMillis = System.currentTimeMillis()
                     )
@@ -387,44 +554,93 @@ class WidgetStudioViewModel(
         }
     }
 
+    fun importWidgetsFromCollection(
+        archives: List<ImportedWidgetArchive>,
+        onResult: (Result<List<WidgetProject>>) -> Unit
+    ) {
+        if (archives.isEmpty()) {
+            onResult(Result.failure(IllegalArgumentException("Коллекция .wcr пуста")))
+            return
+        }
+        viewModelScope.launch {
+            val savedProjects = mutableListOf<WidgetProject>()
+            for (archive in archives) {
+                val createRes = repository.createWidget(
+                    title = archive.title,
+                    description = archive.description,
+                    htmlCode = archive.htmlCode,
+                    cssCode = archive.cssCode,
+                    jsCode = archive.jsCode,
+                    sizePreset = archive.sizePreset,
+                    favorite = false,
+                    useMaterialTokens = archive.useMaterialTokens,
+                    refreshIntervalMillis = archive.refreshIntervalMillis,
+                    createdAtMillis = archive.createdAtMillis,
+                    phpCode = archive.phpCode,
+                    paletteOverride = archive.paletteOverride,
+                    backgroundAlpha = archive.backgroundAlpha,
+                    backgroundColorHex = archive.backgroundColorHex,
+                    shadowElevationDp = archive.shadowElevationDp,
+                    phpAutoescape = archive.phpAutoescape
+                )
+                createRes.onSuccess { newId ->
+                    val loaded = repository.getWidgetById(newId)
+                    if (loaded != null) {
+                        savedProjects += loaded
+                    }
+                }
+            }
+            if (savedProjects.isEmpty()) {
+                onResult(Result.failure(IllegalStateException("Не удалось сохранить виджеты из коллекции")))
+            } else {
+                if (savedProjects.size == 1) {
+                    openWidgetInStudio(savedProjects.first())
+                }
+                onResult(Result.success(savedProjects))
+            }
+        }
+    }
+
     fun updateTitle(value: String) {
-        _editorState.update {
+        applyDraftMutation(coalesceTyping = true) {
             it.copy(title = value.take(WidgetRepository.MAX_TITLE_LEN), isDirty = true)
         }
     }
 
     fun updateDescription(value: String) {
-        _editorState.update {
+        applyDraftMutation(coalesceTyping = true) {
             it.copy(description = value.take(WidgetRepository.MAX_DESC_LEN), isDirty = true)
         }
     }
 
     fun updateHtmlCode(value: String) {
-        _editorState.update {
+        applyDraftMutation(coalesceTyping = true) {
             it.copy(htmlCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
         }
     }
 
     fun updateCssCode(value: String) {
-        _editorState.update {
+        applyDraftMutation(coalesceTyping = true) {
             it.copy(cssCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
         }
     }
 
     fun updateJsCode(value: String) {
-        _editorState.update {
+        applyDraftMutation(coalesceTyping = true) {
             it.copy(jsCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
         }
     }
 
     fun updatePhpCode(value: String) {
-        _editorState.update {
+        applyDraftMutation(coalesceTyping = true) {
             it.copy(phpCode = value.take(WidgetRepository.MAX_CODE_LEN), isDirty = true)
         }
     }
 
     fun updateSizePreset(preset: WidgetSizePreset) {
-        _editorState.update { it.copy(sizePreset = preset, isDirty = true) }
+        applyDraftMutation(versionLabel = "Размер ${preset.label}") {
+            it.copy(sizePreset = preset, isDirty = true)
+        }
     }
 
     fun updateRefreshIntervalMillis(millis: Long) {
@@ -433,11 +649,11 @@ class WidgetStudioViewModel(
         } else {
             millis.coerceIn(WidgetRefreshInterval.MIN_CUSTOM_MILLIS, WidgetRefreshInterval.MAX_CUSTOM_MILLIS)
         }
-        _editorState.update { it.copy(refreshIntervalMillis = safe, isDirty = true) }
+        applyDraftMutation { it.copy(refreshIntervalMillis = safe, isDirty = true) }
     }
 
     fun updateUseMaterialTokens(enabled: Boolean) {
-        _editorState.update {
+        applyDraftMutation {
             it.copy(
                 useMaterialTokens = enabled,
                 isDirty = true,
@@ -447,11 +663,136 @@ class WidgetStudioViewModel(
     }
 
     fun updateEditorFavorite(favorite: Boolean) {
-        _editorState.update { it.copy(favorite = favorite, isDirty = true) }
+        applyDraftMutation { it.copy(favorite = favorite, isDirty = true) }
+    }
+
+    fun updatePaletteOverride(paletteRaw: String) {
+        applyDraftMutation(versionLabel = "Палитра виджета") {
+            it.copy(
+                paletteOverride = paletteRaw.trim(),
+                isDirty = true,
+                runRevision = it.runRevision + 1
+            )
+        }
+    }
+
+    fun updateBackgroundAlpha(alpha: Float) {
+        applyDraftMutation(coalesceTyping = true) {
+            it.copy(
+                backgroundAlpha = alpha.coerceIn(0f, 1f),
+                isDirty = true
+            )
+        }
+    }
+
+    fun updateBackgroundColorHex(hex: String) {
+        applyDraftMutation(coalesceTyping = true) {
+            it.copy(
+                backgroundColorHex = hex.trim().take(16),
+                isDirty = true
+            )
+        }
+    }
+
+    fun updateShadowElevationDp(dp: Float) {
+        applyDraftMutation(coalesceTyping = true) {
+            it.copy(
+                shadowElevationDp = dp.coerceIn(0f, 24f),
+                isDirty = true
+            )
+        }
+    }
+
+    fun updatePhpAutoescape(enabled: Boolean) {
+        applyDraftMutation(versionLabel = if (enabled) "Autoescape вкл" else "Autoescape выкл") {
+            it.copy(
+                phpAutoescape = enabled,
+                isDirty = true,
+                runRevision = it.runRevision + 1
+            )
+        }
+    }
+
+    fun undo() {
+        val prev = undoStack.removeLastOrNull() ?: return
+        val current = _editorState.value
+        redoStack.addLast(current.copy(versionHistory = emptyList()))
+        _editorState.value = prev.copy(
+            activeTab = current.activeTab,
+            runRevision = current.runRevision + 1,
+            canUndo = undoStack.isNotEmpty(),
+            canRedo = redoStack.isNotEmpty(),
+            versionHistory = current.versionHistory
+        )
+    }
+
+    fun redo() {
+        val next = redoStack.removeLastOrNull() ?: return
+        val current = _editorState.value
+        undoStack.addLast(current.copy(versionHistory = emptyList()))
+        _editorState.value = next.copy(
+            activeTab = current.activeTab,
+            runRevision = current.runRevision + 1,
+            canUndo = undoStack.isNotEmpty(),
+            canRedo = redoStack.isNotEmpty(),
+            versionHistory = current.versionHistory
+        )
+    }
+
+    fun saveVersionSnapshot(label: String = "Контрольная точка") {
+        _editorState.update { state ->
+            val snap = toVersionSnapshot(state, label)
+            state.copy(
+                versionHistory = (listOf(snap) + state.versionHistory).take(MAX_VERSION_HISTORY)
+            )
+        }
+    }
+
+    fun restoreVersionSnapshot(snapshotId: Long) {
+        val current = _editorState.value
+        val target = current.versionHistory.firstOrNull { it.id == snapshotId } ?: return
+        applyDraftMutation(versionLabel = "Откат: ${target.label}") { state ->
+            state.copy(
+                title = target.title,
+                description = target.description,
+                htmlCode = target.htmlCode,
+                cssCode = target.cssCode,
+                jsCode = target.jsCode,
+                phpCode = target.phpCode,
+                sizePreset = target.sizePreset,
+                useMaterialTokens = target.useMaterialTokens,
+                refreshIntervalMillis = target.refreshIntervalMillis,
+                paletteOverride = target.paletteOverride,
+                backgroundAlpha = target.backgroundAlpha,
+                backgroundColorHex = target.backgroundColorHex,
+                shadowElevationDp = target.shadowElevationDp,
+                phpAutoescape = target.phpAutoescape,
+                isDirty = true,
+                runRevision = state.runRevision + 1
+            )
+        }
     }
 
     fun selectCodeTab(tab: StudioCodeTab) {
-        _editorState.update { it.copy(activeTab = tab) }
+        _editorState.update { state ->
+            val withCheckpoint = if (state.isDirty && state.activeTab != tab) {
+                val head = state.versionHistory.firstOrNull()
+                val unchangedSinceHead = head != null &&
+                    head.htmlCode == state.htmlCode &&
+                    head.cssCode == state.cssCode &&
+                    head.jsCode == state.jsCode &&
+                    head.phpCode == state.phpCode
+                if (unchangedSinceHead) {
+                    state.versionHistory
+                } else {
+                    (listOf(toVersionSnapshot(state, "Вкладка ${state.activeTab.label}")) + state.versionHistory)
+                        .take(MAX_VERSION_HISTORY)
+                }
+            } else {
+                state.versionHistory
+            }
+            state.copy(activeTab = tab, versionHistory = withCheckpoint)
+        }
     }
 
     fun toggleAutoRun() {
@@ -468,7 +809,7 @@ class WidgetStudioViewModel(
     }
 
     fun appendSnippetToActiveTab(snippet: String) {
-        _editorState.update { state ->
+        applyDraftMutation(versionLabel = "Сниппет ${_editorState.value.activeTab.label}") { state ->
             when (state.activeTab) {
                 StudioCodeTab.HTML -> state.copy(
                     htmlCode = (state.htmlCode + snippet).take(WidgetRepository.MAX_CODE_LEN),
@@ -541,19 +882,26 @@ class WidgetStudioViewModel(
                     favorite = current.favorite,
                     useMaterialTokens = current.useMaterialTokens,
                     refreshIntervalMillis = current.refreshIntervalMillis,
-                    phpCode = current.phpCode
+                    phpCode = current.phpCode,
+                    paletteOverride = current.paletteOverride,
+                    backgroundAlpha = current.backgroundAlpha,
+                    backgroundColorHex = current.backgroundColorHex,
+                    shadowElevationDp = current.shadowElevationDp,
+                    phpAutoescape = current.phpAutoescape
                 )
                 createRes.fold(
                     onSuccess = { newId ->
                         val savedWidget = repository.getWidgetById(newId)
                         _editorState.update {
+                            val snap = toVersionSnapshot(it.copy(title = cleanTitle), "Сохранено")
                             it.copy(
                                 editingWidgetId = newId,
                                 title = cleanTitle,
                                 isDirty = false,
                                 isSaving = false,
                                 createdAtMillis = savedWidget?.createdAtMillis?.takeIf { ts -> ts > 0L }
-                                    ?: it.createdAtMillis
+                                    ?: it.createdAtMillis,
+                                versionHistory = (listOf(snap) + it.versionHistory).take(MAX_VERSION_HISTORY)
                             )
                         }
                         onResult(Result.success(newId))
@@ -575,15 +923,22 @@ class WidgetStudioViewModel(
                     favorite = current.favorite,
                     useMaterialTokens = current.useMaterialTokens,
                     refreshIntervalMillis = current.refreshIntervalMillis,
-                    phpCode = current.phpCode
+                    phpCode = current.phpCode,
+                    paletteOverride = current.paletteOverride,
+                    backgroundAlpha = current.backgroundAlpha,
+                    backgroundColorHex = current.backgroundColorHex,
+                    shadowElevationDp = current.shadowElevationDp,
+                    phpAutoescape = current.phpAutoescape
                 )
                 updateRes.fold(
                     onSuccess = {
                         _editorState.update {
+                            val snap = toVersionSnapshot(it.copy(title = cleanTitle), "Сохранено")
                             it.copy(
                                 title = cleanTitle,
                                 isDirty = false,
-                                isSaving = false
+                                isSaving = false,
+                                versionHistory = (listOf(snap) + it.versionHistory).take(MAX_VERSION_HISTORY)
                             )
                         }
                         onResult(Result.success(existingId))
@@ -661,7 +1016,7 @@ class WidgetStudioViewModel(
             )
             res.fold(
                 onSuccess = { generated ->
-                    _editorState.update { state ->
+                    applyDraftMutation(versionLabel = "ИИ: ${generated.title.ifBlank { "генерация" }}") { state ->
                         state.copy(
                             title = if (generated.title.isNotBlank()) generated.title else state.title,
                             description = if (generated.description.isNotBlank()) generated.description else state.description,
@@ -770,5 +1125,8 @@ class WidgetStudioViewModel(
     private companion object {
         const val TAG = "WidgetStudioVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val MAX_UNDO_STEPS = 40
+        const val MAX_VERSION_HISTORY = 25
+        const val UNDO_COALESCE_WINDOW_MS = 700L
     }
 }

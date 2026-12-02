@@ -1,12 +1,16 @@
 package com.example.php
 
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.TimeZone
 
 data class PhpRenderResult(
     val renderedHtml: String,
     val logs: List<String> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    val updatedState: Map<String, String> = emptyMap(),
+    val fromCache: Boolean = false
 )
 
 object PhpWidgetEngine {
@@ -14,18 +18,59 @@ object PhpWidgetEngine {
     private const val MAX_STEPS = 25_000
     private const val MAX_CALL_DEPTH = 64
     private const val MAX_OUTPUT_CHARS = 256 * 1024
+    private const val MAX_CACHE_ENTRIES = 32
+
+    private val executionCache: MutableMap<String, PhpRenderResult> = object : LinkedHashMap<String, PhpRenderResult>(
+        MAX_CACHE_ENTRIES,
+        0.75f,
+        true
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PhpRenderResult>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
+
+    @Synchronized
+    fun clearCache() {
+        executionCache.clear()
+    }
+
+    @Synchronized
+    fun cacheSize(): Int = executionCache.size
 
     fun execute(
         phpCode: String,
         htmlCode: String,
         widgetTitle: String = "",
-        widgetSize: String = ""
+        widgetSize: String = "",
+        initialState: Map<String, String> = emptyMap(),
+        autoescape: Boolean = true,
+        useCache: Boolean = true
     ): PhpRenderResult {
         if (phpCode.isBlank() && !htmlCode.contains("<?")) {
-            return PhpRenderResult(renderedHtml = htmlCode)
+            return PhpRenderResult(
+                renderedHtml = htmlCode,
+                updatedState = initialState
+            )
         }
 
-        val interpreter = Interpreter(widgetTitle = widgetTitle, widgetSize = widgetSize)
+        val cacheKey = if (useCache) {
+            computeExecutionHash(phpCode, htmlCode, widgetTitle, widgetSize, autoescape, initialState)
+        } else {
+            null
+        }
+        if (cacheKey != null) {
+            val cached = synchronized(this) { executionCache[cacheKey] }
+            if (cached != null) {
+                return cached.copy(fromCache = true)
+            }
+        }
+
+        val interpreter = Interpreter(
+            widgetTitle = widgetTitle,
+            widgetSize = widgetSize,
+            initialState = initialState,
+            autoescape = autoescape
+        )
         return try {
             var phpOutput = ""
             if (phpCode.isNotBlank()) {
@@ -53,10 +98,32 @@ object PhpWidgetEngine {
                 else -> htmlOutput
             }
 
-            PhpRenderResult(
+            val result = PhpRenderResult(
                 renderedHtml = combined,
                 logs = interpreter.logs.toList(),
-                error = null
+                error = null,
+                updatedState = interpreter.extractWidgetState(),
+                fromCache = false
+            )
+            if (cacheKey != null && !interpreter.usesDynamicClockOrRandom) {
+                synchronized(this) {
+                    executionCache[cacheKey] = result
+                }
+            }
+            result
+        } catch (t: ControlSignal.Thrown) {
+            val partialOutput = interpreter.takeOutput()
+            val msg = t.exception.properties["message"]?.toPhpString().orEmpty()
+            val errMsg = if (t.throwLine > 0) {
+                "PHP ошибка (строка ${t.throwLine}): Uncaught ${t.exception.className}: $msg"
+            } else {
+                "PHP ошибка: Uncaught ${t.exception.className}: $msg"
+            }
+            PhpRenderResult(
+                renderedHtml = partialOutput.ifBlank { htmlCode },
+                logs = interpreter.logs.toList(),
+                error = errMsg,
+                updatedState = interpreter.extractWidgetState()
             )
         } catch (e: PhpRuntimeException) {
             val partialOutput = interpreter.takeOutput()
@@ -64,7 +131,8 @@ object PhpWidgetEngine {
             PhpRenderResult(
                 renderedHtml = partialOutput.ifBlank { htmlCode },
                 logs = interpreter.logs.toList(),
-                error = errMsg
+                error = errMsg,
+                updatedState = interpreter.extractWidgetState()
             )
         } catch (e: Exception) {
             val partialOutput = interpreter.takeOutput()
@@ -72,15 +140,50 @@ object PhpWidgetEngine {
             PhpRenderResult(
                 renderedHtml = partialOutput.ifBlank { htmlCode },
                 logs = interpreter.logs.toList(),
-                error = errMsg
+                error = errMsg,
+                updatedState = interpreter.extractWidgetState()
             )
         }
     }
+
+    private fun computeExecutionHash(
+        phpCode: String,
+        htmlCode: String,
+        widgetTitle: String,
+        widgetSize: String,
+        autoescape: Boolean,
+        initialState: Map<String, String>
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun feed(label: String, value: String) {
+            digest.update(label.toByteArray(StandardCharsets.UTF_8))
+            digest.update(0)
+            digest.update(value.toByteArray(StandardCharsets.UTF_8))
+            digest.update(0)
+        }
+        feed("php", phpCode)
+        feed("html", htmlCode)
+        feed("title", widgetTitle)
+        feed("size", widgetSize)
+        feed("esc", autoescape.toString())
+        for (k in initialState.keys.sorted()) {
+            feed("st:$k", initialState[k].orEmpty())
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun escapeHtml(raw: String): String = raw
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#039;")
 
     private sealed class ControlSignal(val levels: Int = 1) : Throwable() {
         class Break(levels: Int = 1) : ControlSignal(levels)
         class Continue(levels: Int = 1) : ControlSignal(levels)
         class Return(val value: PhpVal) : ControlSignal(1)
+        class Thrown(val exception: PhpObject, val throwLine: Int) : ControlSignal(1)
     }
 
     private class Scope(val vars: MutableMap<String, PhpVal> = linkedMapOf()) {
@@ -95,7 +198,9 @@ object PhpWidgetEngine {
 
     private class Interpreter(
         widgetTitle: String,
-        widgetSize: String
+        widgetSize: String,
+        initialState: Map<String, String>,
+        private val autoescape: Boolean
     ) : PhpBuiltins.Host {
 
         private val globalScope = Scope()
@@ -108,6 +213,7 @@ object PhpWidgetEngine {
         override var timeZoneId: String = TimeZone.getDefault().id
         private var stepCount = 0
         private var callDepth = 0
+        var usesDynamicClockOrRandom: Boolean = false
 
         init {
             val nowSec = System.currentTimeMillis() / 1000L
@@ -116,6 +222,11 @@ object PhpWidgetEngine {
             constants["PHP_INT_MAX"] = PhpInt(Long.MAX_VALUE)
             constants["STR_PAD_LEFT"] = PhpInt(0L)
             constants["STR_PAD_RIGHT"] = PhpInt(1L)
+            constants["JSON_NUMERIC_CHECK"] = PhpInt(PhpBuiltins.JSON_NUMERIC_CHECK.toLong())
+            constants["JSON_UNESCAPED_SLASHES"] = PhpInt(PhpBuiltins.JSON_UNESCAPED_SLASHES.toLong())
+            constants["JSON_PRETTY_PRINT"] = PhpInt(PhpBuiltins.JSON_PRETTY_PRINT.toLong())
+            constants["JSON_UNESCAPED_UNICODE"] = PhpInt(PhpBuiltins.JSON_UNESCAPED_UNICODE.toLong())
+            constants["PREG_SPLIT_NO_EMPTY"] = PhpInt(PhpBuiltins.PREG_SPLIT_NO_EMPTY.toLong())
 
             val serverArr = PhpArray().apply {
                 set(PhpString("PHP_VERSION"), PhpString("8.2-widgetcraft"))
@@ -128,10 +239,27 @@ object PhpWidgetEngine {
                 set(PhpString("size"), PhpString(widgetSize))
                 set(PhpString("timestamp"), PhpInt(nowSec))
             }
+            val stateArr = PhpArray().apply {
+                for ((k, v) in initialState) {
+                    set(PhpString(k), PhpString(v))
+                }
+            }
             globalScope.vars["_SERVER"] = serverArr
             globalScope.vars["_WIDGET"] = widgetArr
+            globalScope.vars["_WIDGET_STATE"] = stateArr
             globalScope.vars["_GET"] = PhpArray()
             globalScope.vars["_POST"] = PhpArray()
+        }
+
+        fun extractWidgetState(): Map<String, String> {
+            val arr = globalScope.vars["_WIDGET_STATE"] as? PhpArray ?: return emptyMap()
+            val out = linkedMapOf<String, String>()
+            for ((k, v) in arr.entries) {
+                if (v !== PhpNull && v !is PhpCallable) {
+                    out[k] = v.toPhpString()
+                }
+            }
+            return out
         }
 
         fun takeOutput(): String {
@@ -209,7 +337,8 @@ object PhpWidgetEngine {
                 is ExprStmt -> evalExpr(stmt.expr)
                 is EchoStmt -> {
                     for (expr in stmt.exprs) {
-                        appendOutput(evalExpr(expr).toPhpString())
+                        val text = evalExpr(expr).toPhpString()
+                        appendOutput(if (stmt.isShortEcho && autoescape) escapeHtml(text) else text)
                     }
                 }
                 is IfStmt -> {
@@ -351,7 +480,75 @@ object PhpWidgetEngine {
                 is FunctionDeclStmt -> {
                     functions[stmt.name.lowercase(Locale.US)] = UserFunction(stmt.params, stmt.body, emptyMap())
                 }
+                is ThrowStmt -> {
+                    val v = evalExpr(stmt.expr)
+                    val obj = if (v is PhpObject) {
+                        v
+                    } else {
+                        PhpObject(
+                            className = "Exception",
+                            properties = linkedMapOf(
+                                "message" to PhpString(v.toPhpString()),
+                                "code" to PhpInt(0L),
+                                "line" to PhpInt(stmt.line.toLong())
+                            )
+                        )
+                    }
+                    throw ControlSignal.Thrown(obj, stmt.line)
+                }
+                is TryCatchStmt -> {
+                    try {
+                        execStmt(stmt.tryBlock)
+                    } catch (thrown: ControlSignal.Thrown) {
+                        val clause = findMatchingCatchClause(stmt.catches, thrown.exception.className)
+                        if (clause != null) {
+                            if (clause.varName != null) {
+                                writeVar(clause.varName, thrown.exception)
+                            }
+                            execStmt(clause.body)
+                        } else {
+                            throw thrown
+                        }
+                    } catch (rt: PhpRuntimeException) {
+                        val synthetic = PhpObject(
+                            className = "RuntimeException",
+                            properties = linkedMapOf(
+                                "message" to PhpString(rt.message ?: "PHP runtime error"),
+                                "code" to PhpInt(0L),
+                                "line" to PhpInt(rt.line.toLong())
+                            )
+                        )
+                        val clause = findMatchingCatchClause(stmt.catches, synthetic.className)
+                        if (clause != null) {
+                            if (clause.varName != null) {
+                                writeVar(clause.varName, synthetic)
+                            }
+                            execStmt(clause.body)
+                        } else {
+                            throw rt
+                        }
+                    } finally {
+                        if (stmt.finallyBlock != null) {
+                            execStmt(stmt.finallyBlock)
+                        }
+                    }
+                }
             }
+        }
+
+        private fun findMatchingCatchClause(catches: List<CatchClause>, className: String): CatchClause? {
+            for (clause in catches) {
+                for (expected in clause.exceptionTypes) {
+                    if (expected.equals("Throwable", ignoreCase = true) ||
+                        expected.equals("Exception", ignoreCase = true) ||
+                        expected.equals(className, ignoreCase = true) ||
+                        (expected.equals("RuntimeException", ignoreCase = true) && className.equals("RuntimeException", ignoreCase = true))
+                    ) {
+                        return clause
+                    }
+                }
+            }
+            return null
         }
 
         private fun evalExpr(expr: PhpExpr): PhpVal {
@@ -442,6 +639,78 @@ object PhpWidgetEngine {
                     PhpCallable { callArgs -> callUserFunction(fn, callArgs, expr.line) }
                 }
                 is CallExpr -> evalCall(expr)
+                is MatchExpr -> {
+                    val subject = evalExpr(expr.target)
+                    var defaultBody: PhpExpr? = null
+                    var matchedResult: PhpVal? = null
+                    var hasMatch = false
+                    for (arm in expr.arms) {
+                        if (arm.conditions == null) {
+                            if (defaultBody == null) defaultBody = arm.body
+                            continue
+                        }
+                        for (cond in arm.conditions) {
+                            val condVal = evalExpr(cond)
+                            if (PhpOps.strictEquals(subject, condVal)) {
+                                matchedResult = evalExpr(arm.body)
+                                hasMatch = true
+                                break
+                            }
+                        }
+                        if (hasMatch) break
+                    }
+                    when {
+                        hasMatch -> matchedResult ?: PhpNull
+                        defaultBody != null -> evalExpr(defaultBody)
+                        else -> throw PhpRuntimeException("Unhandled match value '${subject.toPhpString()}'", expr.line)
+                    }
+                }
+                is IncludeExpr -> {
+                    val targetPath = evalExpr(expr.pathExpr).toPhpString()
+                    log("[sandbox] ${expr.kind}('$targetPath') отключён в изолированной среде виджета")
+                    PhpBool(false)
+                }
+                is NewExpr -> {
+                    val args = expr.args.map { evalExpr(it) }
+                    val props = linkedMapOf<String, PhpVal>()
+                    if (expr.className.endsWith("Exception", ignoreCase = true) ||
+                        expr.className.equals("Error", ignoreCase = true)
+                    ) {
+                        props["message"] = PhpString(args.getOrNull(0)?.toPhpString().orEmpty())
+                        props["code"] = PhpInt(args.getOrNull(1)?.toPhpLong() ?: 0L)
+                        props["line"] = PhpInt(expr.line.toLong())
+                    }
+                    PhpObject(expr.className, props)
+                }
+                is PropertyAccessExpr -> {
+                    val target = evalExpr(expr.target)
+                    if (target is PhpObject) target.properties[expr.propertyName] ?: PhpNull else PhpNull
+                }
+                is MethodCallExpr -> {
+                    val target = evalExpr(expr.target)
+                    val args = expr.args.map { evalExpr(it) }
+                    evalMethodCall(target, expr.methodName, args, expr.line)
+                }
+            }
+        }
+
+        private fun evalMethodCall(target: PhpVal, methodName: String, args: List<PhpVal>, line: Int): PhpVal {
+            if (target !is PhpObject) {
+                throw PhpRuntimeException("Call to member function $methodName() on non-object", line)
+            }
+            return when (methodName.lowercase(Locale.US)) {
+                "getmessage" -> target.properties["message"] ?: PhpString("")
+                "getcode" -> target.properties["code"] ?: PhpInt(0L)
+                "getline" -> target.properties["line"] ?: PhpInt(line.toLong())
+                "__tostring" -> PhpString(target.toPhpString())
+                else -> {
+                    val propCallable = target.properties[methodName]
+                    if (propCallable is PhpCallable) {
+                        propCallable.invoker(args)
+                    } else {
+                        throw PhpRuntimeException("Call to undefined method ${target.className}::$methodName()", line)
+                    }
+                }
             }
         }
 
@@ -497,6 +766,17 @@ object PhpWidgetEngine {
                         applyCompoundOp(cur, op, rhs, line)
                     }
                     arr.set(key, newVal)
+                    return newVal
+                }
+                is PropertyAccessExpr -> {
+                    val obj = evalExpr(target.target) as? PhpObject
+                        ?: throw PhpRuntimeException("Cannot assign property on non-object", line)
+                    val newVal = if (op == PhpTokenType.ASSIGN || op == PhpTokenType.COALESCE_ASSIGN) {
+                        rhs
+                    } else {
+                        applyCompoundOp(obj.properties[target.propertyName] ?: PhpNull, op, rhs, line)
+                    }
+                    obj.properties[target.propertyName] = newVal
                     return newVal
                 }
                 else -> throw PhpRuntimeException("Invalid assignment target", line)
@@ -597,6 +877,9 @@ object PhpWidgetEngine {
 
             if (calleeName != null) {
                 val lower = calleeName.lowercase(Locale.US)
+                if (PhpBuiltins.isTimeOrRandomFunction(lower)) {
+                    usesDynamicClockOrRandom = true
+                }
                 // Mutating array functions passed by lvalue
                 if (lower in setOf("sort", "rsort", "asort", "arsort", "ksort", "krsort", "array_push", "array_pop", "array_shift", "array_unshift")) {
                     return evalMutatingArrayBuiltin(lower, expr.args, expr.line)

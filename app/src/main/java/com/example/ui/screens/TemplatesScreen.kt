@@ -41,9 +41,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -128,7 +130,9 @@ private fun TemplateCard(
     onFullscreen: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val htmlDoc = remember(template, colorScheme) {
+    val isDark = isSystemInDarkTheme()
+    val textScale = LocalDensity.current.fontScale.coerceIn(0.6f, 2.5f)
+    val htmlDoc = remember(template, colorScheme, isDark, textScale) {
         HtmlWidgetDocumentBuilder.buildPreviewDocument(
             htmlCode = template.htmlCode,
             cssCode = template.cssCode,
@@ -137,7 +141,10 @@ private fun TemplateCard(
             useMaterialTokens = true,
             colorScheme = colorScheme,
             widgetTitle = template.title,
-            widgetSize = template.sizePreset.rawValue
+            widgetSize = template.sizePreset.rawValue,
+            textScale = textScale,
+            enableMutationObserver = false,
+            isDarkTheme = isDark
         )
     }
 
@@ -238,6 +245,9 @@ private fun TemplateCard(
                     sizePreset = template.sizePreset,
                     cornerRadius = 20.dp,
                     interactive = true,
+                    isDarkTheme = isDark,
+                    textScale = textScale,
+                    previewDescription = "Шаблон ${template.title} (${template.sizePreset.label})",
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(10.dp)

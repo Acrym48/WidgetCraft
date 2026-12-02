@@ -6,7 +6,11 @@ sealed interface PhpStmt {
 
 data class BlockStmt(val statements: List<PhpStmt>, override val line: Int) : PhpStmt
 data class ExprStmt(val expr: PhpExpr, override val line: Int) : PhpStmt
-data class EchoStmt(val exprs: List<PhpExpr>, override val line: Int) : PhpStmt
+data class EchoStmt(
+    val exprs: List<PhpExpr>,
+    override val line: Int,
+    val isShortEcho: Boolean = false
+) : PhpStmt
 data class IfStmt(
     val branches: List<Pair<PhpExpr, PhpStmt>>,
     val elseBranch: PhpStmt?,
@@ -42,6 +46,18 @@ data class FunctionDeclStmt(
     val body: BlockStmt,
     override val line: Int
 ) : PhpStmt
+data class ThrowStmt(val expr: PhpExpr, override val line: Int) : PhpStmt
+data class CatchClause(
+    val exceptionTypes: List<String>,
+    val varName: String?,
+    val body: BlockStmt
+)
+data class TryCatchStmt(
+    val tryBlock: BlockStmt,
+    val catches: List<CatchClause>,
+    val finallyBlock: BlockStmt?,
+    override val line: Int
+) : PhpStmt
 
 data class PhpParam(val name: String, val defaultExpr: PhpExpr? = null)
 
@@ -70,6 +86,17 @@ data class ClosureExpr(
     val body: BlockStmt,
     override val line: Int,
     val autoCaptureParentScope: Boolean = false
+) : PhpExpr
+data class MatchArm(val conditions: List<PhpExpr>?, val body: PhpExpr)
+data class MatchExpr(val target: PhpExpr, val arms: List<MatchArm>, override val line: Int) : PhpExpr
+data class IncludeExpr(val kind: String, val pathExpr: PhpExpr, override val line: Int) : PhpExpr
+data class NewExpr(val className: String, val args: List<PhpExpr>, override val line: Int) : PhpExpr
+data class PropertyAccessExpr(val target: PhpExpr, val propertyName: String, override val line: Int) : PhpExpr
+data class MethodCallExpr(
+    val target: PhpExpr,
+    val methodName: String,
+    val args: List<PhpExpr>,
+    override val line: Int
 ) : PhpExpr
 
 class PhpParser(private val tokens: List<PhpToken>) {
@@ -119,7 +146,7 @@ class PhpParser(private val tokens: List<PhpToken>) {
         if (match(PhpTokenType.OPEN_ECHO) != null) {
             val exprs = parseCommaExprList()
             match(PhpTokenType.SEMICOLON)
-            return EchoStmt(exprs, tok.line)
+            return EchoStmt(exprs, tok.line, isShortEcho = true)
         }
         if (match(PhpTokenType.LBRACE) != null) {
             return parseBraceBlock(tok.line)
@@ -140,6 +167,12 @@ class PhpParser(private val tokens: List<PhpToken>) {
         if (matchKw("for") != null) return parseFor(tok.line)
         if (matchKw("foreach") != null) return parseForeach(tok.line)
         if (matchKw("switch") != null) return parseSwitch(tok.line)
+        if (matchKw("try") != null) return parseTryCatch(tok.line)
+        if (matchKw("throw") != null) {
+            val expr = parseExpr()
+            match(PhpTokenType.SEMICOLON)
+            return ThrowStmt(expr, tok.line)
+        }
         if (matchKw("function") != null && peek().type == PhpTokenType.IDENT) {
             return parseFunctionDecl(tok.line)
         }
@@ -363,6 +396,45 @@ class PhpParser(private val tokens: List<PhpToken>) {
             cases += SwitchCase(matchExpr, body)
         }
         return SwitchStmt(target, cases, startLine)
+    }
+
+    private fun parseTryCatch(startLine: Int): TryCatchStmt {
+        val tryBrace = consume(PhpTokenType.LBRACE, "Expected '{' after try")
+        val tryBlock = parseBraceBlock(tryBrace.line)
+        val catches = mutableListOf<CatchClause>()
+        while (matchKw("catch") != null) {
+            consume(PhpTokenType.LPAREN, "Expected '(' after catch")
+            val types = mutableListOf<String>()
+            types += parseQualifiedName()
+            while (match(PhpTokenType.PIPE) != null) {
+                types += parseQualifiedName()
+            }
+            val varName = if (check(PhpTokenType.VAR)) tokens[pos++].text else null
+            consume(PhpTokenType.RPAREN, "Expected ')' after catch")
+            val catchBrace = consume(PhpTokenType.LBRACE, "Expected '{' in catch block")
+            val catchBody = parseBraceBlock(catchBrace.line)
+            catches += CatchClause(types, varName, catchBody)
+        }
+        val finallyBlock = if (matchKw("finally") != null) {
+            val finBrace = consume(PhpTokenType.LBRACE, "Expected '{' after finally")
+            parseBraceBlock(finBrace.line)
+        } else {
+            null
+        }
+        if (catches.isEmpty() && finallyBlock == null) {
+            throw PhpRuntimeException("try without catch or finally", startLine)
+        }
+        return TryCatchStmt(tryBlock, catches, finallyBlock, startLine)
+    }
+
+    private fun parseQualifiedName(): String {
+        val parts = mutableListOf<String>()
+        match(PhpTokenType.BACKSLASH)
+        parts += consume(PhpTokenType.IDENT, "Expected class or type name").text
+        while (match(PhpTokenType.BACKSLASH) != null) {
+            parts += consume(PhpTokenType.IDENT, "Expected identifier after '\\'").text
+        }
+        return parts.last()
     }
 
     private fun parseFunctionDecl(startLine: Int): FunctionDeclStmt {
@@ -607,6 +679,16 @@ class PhpParser(private val tokens: List<PhpToken>) {
                     consume(PhpTokenType.RPAREN, "Expected ')' after call arguments")
                     expr = CallExpr(expr, args, expr.line)
                 }
+                match(PhpTokenType.ARROW) != null -> {
+                    val member = consume(PhpTokenType.IDENT, "Expected member name after '->'")
+                    expr = if (match(PhpTokenType.LPAREN) != null) {
+                        val args = if (check(PhpTokenType.RPAREN)) emptyList() else parseCommaExprList()
+                        consume(PhpTokenType.RPAREN, "Expected ')' after method arguments")
+                        MethodCallExpr(expr, member.text, args, expr.line)
+                    } else {
+                        PropertyAccessExpr(expr, member.text, expr.line)
+                    }
+                }
                 match(PhpTokenType.PLUS_PLUS) != null -> {
                     expr = IncDecExpr(expr, increment = true, prefix = false, line = expr.line)
                 }
@@ -708,11 +790,61 @@ class PhpParser(private val tokens: List<PhpToken>) {
                         autoCaptureParentScope = true
                     )
                 }
+                if (tok.text.equals("match", ignoreCase = true) && peek(1).type == PhpTokenType.LPAREN) {
+                    return parseMatchExpr(tok.line)
+                }
+                if (tok.text.equals("new", ignoreCase = true)) {
+                    pos++
+                    val className = parseQualifiedName()
+                    val args = if (match(PhpTokenType.LPAREN) != null) {
+                        val list = if (check(PhpTokenType.RPAREN)) emptyList() else parseCommaExprList()
+                        consume(PhpTokenType.RPAREN, "Expected ')' after constructor arguments")
+                        list
+                    } else {
+                        emptyList()
+                    }
+                    return NewExpr(className, args, tok.line)
+                }
+                val lowerTok = tok.text.lowercase()
+                if (lowerTok == "include" || lowerTok == "include_once" || lowerTok == "require" || lowerTok == "require_once") {
+                    pos++
+                    val pathExpr = parseExpr()
+                    return IncludeExpr(lowerTok, pathExpr, tok.line)
+                }
                 pos++
                 return ConstExpr(tok.text, tok.line)
             }
             else -> throw PhpRuntimeException("Unexpected token '${tok.text.ifEmpty { tok.type.name }}'", tok.line)
         }
+    }
+
+    private fun parseMatchExpr(startLine: Int): MatchExpr {
+        consume(PhpTokenType.IDENT, "Expected 'match'")
+        consume(PhpTokenType.LPAREN, "Expected '(' after match")
+        val target = parseExpr()
+        consume(PhpTokenType.RPAREN, "Expected ')' after match subject")
+        consume(PhpTokenType.LBRACE, "Expected '{' in match expression")
+        val arms = mutableListOf<MatchArm>()
+        while (!check(PhpTokenType.RBRACE) && !check(PhpTokenType.EOF)) {
+            val conditions = if (matchKw("default") != null) {
+                match(PhpTokenType.COMMA) // optional trailing comma before =>
+                null
+            } else {
+                val list = mutableListOf<PhpExpr>()
+                list += parseExpr()
+                while (match(PhpTokenType.COMMA) != null) {
+                    if (check(PhpTokenType.DOUBLE_ARROW)) break
+                    list += parseExpr()
+                }
+                list
+            }
+            consume(PhpTokenType.DOUBLE_ARROW, "Expected '=>' in match arm")
+            val bodyExpr = parseExpr()
+            arms += MatchArm(conditions, bodyExpr)
+            if (match(PhpTokenType.COMMA) == null) break
+        }
+        consume(PhpTokenType.RBRACE, "Expected '}' after match expression")
+        return MatchExpr(target, arms, startLine)
     }
 
     private fun parseBracketArray(startLine: Int): ArrayLitExpr {

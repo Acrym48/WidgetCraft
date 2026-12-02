@@ -25,6 +25,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/**
+ * Coordinates background snapshot refreshes for home screen widgets.
+ *
+ * Limitations & OS constraints (AlarmManager.RTC & Doze):
+ * - Uses inexact [AlarmManager.RTC] (never RTC_WAKEUP) so WidgetCraft does not wake a sleeping
+ *   device from Doze and does not require SCHEDULE_EXACT_ALARM / USE_EXACT_ALARM permissions.
+ * - During Doze (Android 6+) and App Standby Buckets, the OS defers and batches [AlarmManager.RTC]
+ *   alarms into maintenance windows (typically every 15–60+ minutes depending on OEM battery policy).
+ * - Sub-minute tickers (0.5s–59s) run only while the screen is interactive
+ *   ([PowerManager.isInteractive] == true) and pause automatically on `ACTION_SCREEN_OFF`.
+ */
 object WidgetBackgroundUpdateScheduler {
 
     private const val ALARM_REQUEST_CODE = 4101
@@ -531,6 +542,8 @@ object WidgetBackgroundUpdateScheduler {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        // AlarmManager.RTC intentionally avoids waking the CPU during Doze; the system batches
+        // delivery to maintenance windows when idle and delivers near-schedule when interactive.
         alarmManager.set(AlarmManager.RTC, nextTriggerMillis, pendingIntent)
     }
 

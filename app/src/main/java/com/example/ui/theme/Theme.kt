@@ -110,37 +110,59 @@ fun WidgetCraftTheme(
     )
 }
 
+fun resolveEffectivePalette(
+    appPalette: MaterialYouPalette,
+    paletteOverride: String?
+): MaterialYouPalette {
+    val clean = paletteOverride?.trim().orEmpty()
+    if (clean.isEmpty()) return appPalette
+    return MaterialYouPalette.entries.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+        ?: appPalette
+}
+
 fun Color.toCssHex(): String {
     val argb = toArgb()
     return String.format("#%06X", 0xFFFFFF and argb)
 }
 
-fun colorSchemeToCssTokens(colorScheme: ColorScheme): Map<String, String> = linkedMapOf(
-    "--md-primary" to colorScheme.primary.toCssHex(),
-    "--md-on-primary" to colorScheme.onPrimary.toCssHex(),
-    "--md-primary-container" to colorScheme.primaryContainer.toCssHex(),
-    "--md-on-primary-container" to colorScheme.onPrimaryContainer.toCssHex(),
-    "--md-secondary" to colorScheme.secondary.toCssHex(),
-    "--md-on-secondary" to colorScheme.onSecondary.toCssHex(),
-    "--md-secondary-container" to colorScheme.secondaryContainer.toCssHex(),
-    "--md-on-secondary-container" to colorScheme.onSecondaryContainer.toCssHex(),
-    "--md-tertiary" to colorScheme.tertiary.toCssHex(),
-    "--md-on-tertiary" to colorScheme.onTertiary.toCssHex(),
-    "--md-tertiary-container" to colorScheme.tertiaryContainer.toCssHex(),
-    "--md-on-tertiary-container" to colorScheme.onTertiaryContainer.toCssHex(),
-    "--md-background" to colorScheme.background.toCssHex(),
-    "--md-on-background" to colorScheme.onBackground.toCssHex(),
-    "--md-surface" to colorScheme.surface.toCssHex(),
-    "--md-surface-container-lowest" to colorScheme.surfaceContainerLowest.toCssHex(),
-    "--md-surface-container-low" to colorScheme.surfaceContainerLow.toCssHex(),
-    "--md-surface-container" to colorScheme.surfaceContainer.toCssHex(),
-    "--md-surface-container-high" to colorScheme.surfaceContainerHigh.toCssHex(),
-    "--md-surface-container-highest" to colorScheme.surfaceContainerHighest.toCssHex(),
-    "--md-on-surface" to colorScheme.onSurface.toCssHex(),
-    "--md-on-surface-variant" to colorScheme.onSurfaceVariant.toCssHex(),
-    "--md-outline" to colorScheme.outline.toCssHex(),
-    "--md-outline-variant" to colorScheme.outlineVariant.toCssHex(),
-    "--md-error" to colorScheme.error.toCssHex(),
-    "--md-on-error" to colorScheme.onError.toCssHex(),
-    "--md-error-container" to colorScheme.errorContainer.toCssHex()
-)
+fun colorSchemeToCssTokens(
+    colorScheme: ColorScheme,
+    textScale: Float = 1.0f
+): Map<String, String> {
+    val safeScale = textScale.coerceIn(0.75f, 2.0f)
+    val scaleFormatted = String.format(java.util.Locale.US, "%.2f", safeScale)
+        .trimEnd('0')
+        .trimEnd('.')
+        .ifEmpty { "1" }
+
+    return linkedMapOf(
+        "--md-primary" to colorScheme.primary.toCssHex(),
+        "--md-on-primary" to colorScheme.onPrimary.toCssHex(),
+        "--md-primary-container" to colorScheme.primaryContainer.toCssHex(),
+        "--md-on-primary-container" to colorScheme.onPrimaryContainer.toCssHex(),
+        "--md-secondary" to colorScheme.secondary.toCssHex(),
+        "--md-on-secondary" to colorScheme.onSecondary.toCssHex(),
+        "--md-secondary-container" to colorScheme.secondaryContainer.toCssHex(),
+        "--md-on-secondary-container" to colorScheme.onSecondaryContainer.toCssHex(),
+        "--md-tertiary" to colorScheme.tertiary.toCssHex(),
+        "--md-on-tertiary" to colorScheme.onTertiary.toCssHex(),
+        "--md-tertiary-container" to colorScheme.tertiaryContainer.toCssHex(),
+        "--md-on-tertiary-container" to colorScheme.onTertiaryContainer.toCssHex(),
+        "--md-background" to colorScheme.background.toCssHex(),
+        "--md-on-background" to colorScheme.onBackground.toCssHex(),
+        "--md-surface" to colorScheme.surface.toCssHex(),
+        "--md-surface-container-lowest" to colorScheme.surfaceContainerLowest.toCssHex(),
+        "--md-surface-container-low" to colorScheme.surfaceContainerLow.toCssHex(),
+        "--md-surface-container" to colorScheme.surfaceContainer.toCssHex(),
+        "--md-surface-container-high" to colorScheme.surfaceContainerHigh.toCssHex(),
+        "--md-surface-container-highest" to colorScheme.surfaceContainerHighest.toCssHex(),
+        "--md-on-surface" to colorScheme.onSurface.toCssHex(),
+        "--md-on-surface-variant" to colorScheme.onSurfaceVariant.toCssHex(),
+        "--md-outline" to colorScheme.outline.toCssHex(),
+        "--md-outline-variant" to colorScheme.outlineVariant.toCssHex(),
+        "--md-error" to colorScheme.error.toCssHex(),
+        "--md-on-error" to colorScheme.onError.toCssHex(),
+        "--md-error-container" to colorScheme.errorContainer.toCssHex(),
+        "--md-text-scale" to scaleFormatted
+    )
+}

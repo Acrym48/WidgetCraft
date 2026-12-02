@@ -1,16 +1,23 @@
 package com.example.widget
 
 import android.content.Context
+import com.example.model.WidgetGestureType
 import java.io.File
+import kotlin.math.hypot
 
 object WidgetBindingStore {
 
     private const val PREFS_NAME = "widgetcraft_appwidget_bindings"
     private const val KEY_PREFIX = "appwidget_"
     private const val KEY_LAST_RENDER_PREFIX = "last_rendered_"
+    private const val KEY_LAST_TAP_TS_PREFIX = "last_tap_ts_"
+    private const val KEY_LAST_TAP_X_PREFIX = "last_tap_x_"
+    private const val KEY_LAST_TAP_Y_PREFIX = "last_tap_y_"
     private const val KEY_PENDING_PIN_ID = "pending_pin_local_widget_id"
     private const val KEY_PENDING_PIN_TIME = "pending_pin_timestamp"
     private const val PENDING_PIN_TTL_MS = 90_000L
+    private const val DOUBLE_TAP_WINDOW_MS = 420L
+    private const val DOUBLE_TAP_MAX_NORM_DISTANCE = 0.20f
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -56,12 +63,68 @@ object WidgetBindingStore {
         return prefs(context).getLong("$KEY_LAST_RENDER_PREFIX$appWidgetId", 0L)
     }
 
+    fun detectAndRecordTapGesture(
+        context: Context,
+        appWidgetId: Int,
+        normX: Float,
+        normY: Float,
+        nowMillis: Long = System.currentTimeMillis()
+    ): WidgetGestureType {
+        if (appWidgetId <= 0) return WidgetGestureType.TAP
+        val p = prefs(context)
+        val lastTs = p.getLong("$KEY_LAST_TAP_TS_PREFIX$appWidgetId", 0L)
+        val lastX = p.getFloat("$KEY_LAST_TAP_X_PREFIX$appWidgetId", -1f)
+        val lastY = p.getFloat("$KEY_LAST_TAP_Y_PREFIX$appWidgetId", -1f)
+        val gesture = classifyTapGesture(
+            lastTapMs = lastTs,
+            lastX = lastX,
+            lastY = lastY,
+            nowMs = nowMillis,
+            x = normX,
+            y = normY
+        )
+        if (gesture == WidgetGestureType.DOUBLE_TAP) {
+            p.edit()
+                .remove("$KEY_LAST_TAP_TS_PREFIX$appWidgetId")
+                .remove("$KEY_LAST_TAP_X_PREFIX$appWidgetId")
+                .remove("$KEY_LAST_TAP_Y_PREFIX$appWidgetId")
+                .apply()
+        } else {
+            p.edit()
+                .putLong("$KEY_LAST_TAP_TS_PREFIX$appWidgetId", nowMillis)
+                .putFloat("$KEY_LAST_TAP_X_PREFIX$appWidgetId", normX)
+                .putFloat("$KEY_LAST_TAP_Y_PREFIX$appWidgetId", normY)
+                .apply()
+        }
+        return gesture
+    }
+
+    fun classifyTapGesture(
+        lastTapMs: Long,
+        lastX: Float,
+        lastY: Float,
+        nowMs: Long,
+        x: Float,
+        y: Float,
+        thresholdMs: Long = DOUBLE_TAP_WINDOW_MS,
+        maxDistance: Float = DOUBLE_TAP_MAX_NORM_DISTANCE
+    ): WidgetGestureType {
+        if (lastTapMs <= 0L || lastX < 0f || lastY < 0f) return WidgetGestureType.TAP
+        val delta = nowMs - lastTapMs
+        if (delta !in 1L..thresholdMs) return WidgetGestureType.TAP
+        val dist = hypot((x - lastX).toDouble(), (y - lastY).toDouble()).toFloat()
+        return if (dist <= maxDistance) WidgetGestureType.DOUBLE_TAP else WidgetGestureType.TAP
+    }
+
     fun unbindAll(context: Context, appWidgetIds: IntArray) {
         if (appWidgetIds.isEmpty()) return
         val editor = prefs(context).edit()
         appWidgetIds.forEach { appWidgetId ->
             editor.remove("$KEY_PREFIX$appWidgetId")
             editor.remove("$KEY_LAST_RENDER_PREFIX$appWidgetId")
+            editor.remove("$KEY_LAST_TAP_TS_PREFIX$appWidgetId")
+            editor.remove("$KEY_LAST_TAP_X_PREFIX$appWidgetId")
+            editor.remove("$KEY_LAST_TAP_Y_PREFIX$appWidgetId")
             runCatching { instanceSnapshotFile(context, appWidgetId).delete() }
         }
         editor.apply()

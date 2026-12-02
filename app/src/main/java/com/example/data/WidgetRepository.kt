@@ -32,7 +32,12 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         refreshIntervalSeconds: Int = refreshInterval.seconds,
         refreshIntervalMillis: Long = refreshInterval.millis,
         createdAtMillis: Long? = null,
-        phpCode: String = ""
+        phpCode: String = "",
+        paletteOverride: String = "",
+        backgroundAlpha: Float = 1.0f,
+        backgroundColorHex: String = "",
+        shadowElevationDp: Float = 0.0f,
+        phpAutoescape: Boolean = true
     ): Result<Long> = try {
         val cleanTitle = title.trim()
         require(cleanTitle.isNotEmpty() && cleanTitle.length <= MAX_TITLE_LEN) {
@@ -70,6 +75,11 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
                 refreshIntervalMinutes = (safeRefreshMillis / 60_000L).toInt(),
                 refreshIntervalSeconds = (safeRefreshMillis / 1000L).toInt(),
                 refreshIntervalMillis = safeRefreshMillis,
+                paletteOverride = paletteOverride.trim(),
+                backgroundAlpha = backgroundAlpha.coerceIn(0f, 1f),
+                backgroundColorHex = backgroundColorHex.trim().take(16),
+                shadowElevationDp = shadowElevationDp.coerceIn(0f, 24f),
+                phpAutoescape = phpAutoescape,
                 createdAtMillis = resolvedCreatedAt,
                 updatedAtMillis = now
             )
@@ -94,7 +104,12 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         refreshInterval: WidgetRefreshInterval = WidgetRefreshInterval.OFF,
         refreshIntervalSeconds: Int = refreshInterval.seconds,
         refreshIntervalMillis: Long = refreshInterval.millis,
-        phpCode: String = ""
+        phpCode: String = "",
+        paletteOverride: String = "",
+        backgroundAlpha: Float = 1.0f,
+        backgroundColorHex: String = "",
+        shadowElevationDp: Float = 0.0f,
+        phpAutoescape: Boolean = true
     ): Result<Unit> = try {
         require(widgetId > 0L) { "Некорректный ID виджета" }
         val cleanTitle = title.trim()
@@ -134,6 +149,11 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
                 refreshIntervalMinutes = (safeRefreshMillis / 60_000L).toInt(),
                 refreshIntervalSeconds = (safeRefreshMillis / 1000L).toInt(),
                 refreshIntervalMillis = safeRefreshMillis,
+                paletteOverride = paletteOverride.trim(),
+                backgroundAlpha = backgroundAlpha.coerceIn(0f, 1f),
+                backgroundColorHex = backgroundColorHex.trim().take(16),
+                shadowElevationDp = shadowElevationDp.coerceIn(0f, 24f),
+                phpAutoescape = phpAutoescape,
                 createdAtMillis = createdAt,
                 updatedAtMillis = System.currentTimeMillis()
             )
@@ -179,6 +199,11 @@ class WidgetRepository(private val widgetDao: WidgetDao) {
         refreshIntervalMinutes = refreshIntervalMinutes,
         refreshIntervalSeconds = resolvedRefreshIntervalSeconds(),
         refreshIntervalMillis = resolvedRefreshIntervalMillis(),
+        paletteOverride = paletteOverride,
+        backgroundAlpha = backgroundAlpha.coerceIn(0f, 1f),
+        backgroundColorHex = backgroundColorHex,
+        shadowElevationDp = shadowElevationDp.coerceIn(0f, 24f),
+        phpAutoescape = phpAutoescape,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
     )

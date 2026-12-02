@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [WidgetEntity::class], version = 5, exportSchema = false)
+@Database(entities = [WidgetEntity::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun widgetDao(): WidgetDao
 
@@ -59,6 +59,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE widgets ADD COLUMN paletteOverride TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE widgets ADD COLUMN backgroundAlpha REAL NOT NULL DEFAULT 1.0")
+                db.execSQL("ALTER TABLE widgets ADD COLUMN backgroundColorHex TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE widgets ADD COLUMN shadowElevationDp REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE widgets ADD COLUMN phpAutoescape INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -66,7 +76,13 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "widgetcraft.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

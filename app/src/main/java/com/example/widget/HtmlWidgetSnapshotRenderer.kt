@@ -21,8 +21,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.material3.ColorScheme
+import com.example.data.WidgetStateStore
 import com.example.model.WidgetSizePreset
 import com.example.ui.webview.HtmlWidgetDocumentBuilder
+import com.example.ui.webview.WidgetCraftBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -55,11 +57,19 @@ object HtmlWidgetSnapshotRenderer {
         useMaterialTokens: Boolean,
         colorScheme: ColorScheme,
         phpCode: String = "",
-        widgetTitle: String = ""
+        widgetTitle: String = "",
+        backgroundAlpha: Float = 1.0f,
+        backgroundColorHex: String = "",
+        shadowElevationDp: Float = 0.0f,
+        phpAutoescape: Boolean = true,
+        paletteName: String = "dynamic",
+        isDarkTheme: Boolean = false
     ): Result<Unit> {
         if (localWidgetId <= 0L) {
             return Result.failure(IllegalArgumentException("Некорректный ID виджета"))
         }
+        val textScale = context.resources.configuration.fontScale.coerceIn(0.6f, 2.5f)
+        val initialState = WidgetStateStore.loadState(context, localWidgetId)
         val htmlDoc = HtmlWidgetDocumentBuilder.buildPreviewDocument(
             htmlCode = htmlCode,
             cssCode = cssCode,
@@ -68,7 +78,18 @@ object HtmlWidgetSnapshotRenderer {
             colorScheme = colorScheme,
             phpCode = phpCode,
             widgetTitle = widgetTitle,
-            widgetSize = sizePreset.rawValue
+            widgetSize = sizePreset.rawValue,
+            textScale = textScale,
+            backgroundAlpha = backgroundAlpha,
+            backgroundColorHex = backgroundColorHex,
+            shadowElevationDp = shadowElevationDp,
+            phpAutoescape = phpAutoescape,
+            widgetState = initialState,
+            onPhpStateUpdated = { newState -> WidgetStateStore.saveState(context, newState, localWidgetId = localWidgetId) },
+            enableBridge = true,
+            enableMutationObserver = false,
+            paletteName = paletteName,
+            isDarkTheme = isDarkTheme
         )
         val density = context.resources.displayMetrics.density
         val (widthPx, heightPx) = HeadlessWidgetRuntimePool.resolvePixelSize(
@@ -76,8 +97,31 @@ object HtmlWidgetSnapshotRenderer {
             density = density
         )
 
+        val bridge = WidgetCraftBridge(
+            context = context.applicationContext,
+            localWidgetId = localWidgetId,
+            themeJsonProvider = {
+                WidgetCraftBridge.buildThemeJson(
+                    colorScheme = colorScheme,
+                    paletteName = paletteName,
+                    isDark = isDarkTheme,
+                    textScale = textScale
+                )
+            },
+            deviceJsonProvider = {
+                WidgetCraftBridge.buildDeviceJson(
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    density = density,
+                    fontScale = textScale,
+                    widgetSize = sizePreset.rawValue,
+                    isDark = isDarkTheme
+                )
+            }
+        )
+
         val bitmap = withTimeoutOrNull(4500L) {
-            renderHtmlToBitmapOnMain(context, htmlDoc, widthPx, heightPx)
+            renderHtmlToBitmapOnMain(context, htmlDoc, widthPx, heightPx, bridge)
         } ?: return Result.failure(IllegalStateException("Не удалось отрендерить превью виджета"))
 
         return withContext(Dispatchers.IO) {
@@ -92,12 +136,13 @@ object HtmlWidgetSnapshotRenderer {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private suspend fun renderHtmlToBitmapOnMain(
         context: Context,
         htmlDocument: String,
         widthPx: Int,
-        heightPx: Int
+        heightPx: Int,
+        bridge: WidgetCraftBridge? = null
     ): Bitmap? = withContext(Dispatchers.Main.immediate) {
         val activity = context.findActivity()
         val decorGroup = activity?.window?.decorView as? ViewGroup
@@ -127,6 +172,9 @@ object HtmlWidgetSnapshotRenderer {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 loadWithOverviewMode = true
                 useWideViewPort = true
+            }
+            if (bridge != null) {
+                addJavascriptInterface(bridge, WidgetCraftBridge.NATIVE_INTERFACE_NAME)
             }
         }
         hostOverlay?.addView(webView)
@@ -181,6 +229,7 @@ object HtmlWidgetSnapshotRenderer {
                 overlay.removeView(webView)
                 decorGroup?.removeView(overlay)
             }
+            runCatching { webView.removeJavascriptInterface(WidgetCraftBridge.NATIVE_INTERFACE_NAME) }
             webView.stopLoading()
             webView.destroy()
         }

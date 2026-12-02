@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -115,6 +116,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -138,6 +140,7 @@ import com.example.data.UpdatePreferences
 import com.example.data.UpdatePreferencesRepository
 import com.example.data.WidgetArchiveExporter
 import com.example.data.WidgetRepository
+import com.example.data.WidgetStateStore
 import com.example.data.local.AppDatabase
 import com.example.model.AiApiFormat
 import com.example.model.AiPreset
@@ -147,6 +150,8 @@ import com.example.model.WidgetSizePreset
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MaterialYouPalette
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.resolveEffectivePalette
+import com.example.ui.theme.resolveWidgetCraftColorScheme
 import com.example.ui.viewmodel.AiTestUiState
 import com.example.ui.viewmodel.AppUpdateUiState
 import com.example.ui.viewmodel.WidgetStudioViewModel
@@ -184,6 +189,12 @@ private data class FullscreenWidgetData(
     val phpCode: String = "",
     val sizePreset: WidgetSizePreset,
     val useMaterialTokens: Boolean,
+    val paletteOverride: String = "",
+    val backgroundAlpha: Float = 1.0f,
+    val backgroundColorHex: String = "",
+    val shadowElevationDp: Float = 0.0f,
+    val phpAutoescape: Boolean = true,
+    val localWidgetId: Long = 0L,
     val project: WidgetProject? = null
 )
 
@@ -197,14 +208,21 @@ private data class PendingArchiveExport(
     val sizePreset: WidgetSizePreset,
     val useMaterialTokens: Boolean,
     val refreshIntervalMillis: Long,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val paletteOverride: String = "",
+    val backgroundAlpha: Float = 1.0f,
+    val backgroundColorHex: String = "",
+    val shadowElevationDp: Float = 0.0f,
+    val phpAutoescape: Boolean = true
 )
 
 @Composable
 fun WidgetCraftRoot(
     themePrefs: ThemePreferences,
     editWidgetIdRequest: Long? = null,
+    openScreenRequest: String? = null,
     onConsumeEditWidgetRequest: () -> Unit = {},
+    onConsumeOpenScreenRequest: () -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit,
     onPaletteChange: (MaterialYouPalette) -> Unit
 ) {
@@ -229,7 +247,9 @@ fun WidgetCraftRoot(
         viewModel = viewModel,
         themePrefs = themePrefs,
         editWidgetIdRequest = editWidgetIdRequest,
+        openScreenRequest = openScreenRequest,
         onConsumeEditWidgetRequest = onConsumeEditWidgetRequest,
+        onConsumeOpenScreenRequest = onConsumeOpenScreenRequest,
         onThemeModeChange = onThemeModeChange,
         onPaletteChange = onPaletteChange
     )
@@ -241,7 +261,9 @@ private fun WidgetCraftMainShell(
     viewModel: WidgetStudioViewModel,
     themePrefs: ThemePreferences,
     editWidgetIdRequest: Long?,
+    openScreenRequest: String?,
     onConsumeEditWidgetRequest: () -> Unit,
+    onConsumeOpenScreenRequest: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onPaletteChange: (MaterialYouPalette) -> Unit
 ) {
@@ -269,7 +291,16 @@ private fun WidgetCraftMainShell(
     var showLauncherHelpDialog by remember { mutableStateOf<String?>(null) }
     var fullscreenWidget by remember { mutableStateOf<FullscreenWidgetData?>(null) }
     var pendingArchiveExport by remember { mutableStateOf<PendingArchiveExport?>(null) }
+    var pendingCollectionExport by remember { mutableStateOf<List<WidgetProject>?>(null) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
+
+    fun navigateByScreenRoute(screen: String) {
+        currentDestination = when (screen.trim().lowercase()) {
+            "studio" -> AppDestination.STUDIO
+            "templates" -> AppDestination.TEMPLATES
+            else -> AppDestination.WIDGETS
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.maybeAutoCheckUpdatesOnLaunch()
@@ -286,6 +317,13 @@ private fun WidgetCraftMainShell(
         }
     }
 
+    LaunchedEffect(openScreenRequest) {
+        if (!openScreenRequest.isNullOrBlank()) {
+            navigateByScreenRoute(openScreenRequest)
+            onConsumeOpenScreenRequest()
+        }
+    }
+
     val importDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -294,24 +332,52 @@ private fun WidgetCraftMainShell(
                 val parsed = withContext(Dispatchers.IO) {
                     val fallbackTitle = resolveArchiveTitleFallback(context, uri)
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        WidgetArchiveExporter.readWcrZip(stream, fallbackTitle)
+                        WidgetArchiveExporter.readWcrArchiveOrCollection(stream, fallbackTitle)
                     } ?: Result.failure(IllegalStateException("Не удалось открыть файл"))
                 }
                 parsed.fold(
-                    onSuccess = { archive ->
-                        viewModel.importWidgetFromArchive(archive) { saveResult ->
-                            scope.launch {
-                                saveResult.fold(
-                                    onSuccess = { saved ->
-                                        currentDestination = AppDestination.STUDIO
-                                        snackbarHostState.showSnackbar("Виджет «${saved.title}» импортирован")
-                                    },
-                                    onFailure = { err ->
-                                        snackbarHostState.showSnackbar(
-                                            "Ошибка сохранения: ${err.localizedMessage ?: "неизвестная ошибка"}"
+                    onSuccess = { collection ->
+                        val warningSuffix = collection.warningMessage?.let { " ($it)" }.orEmpty()
+                        if (collection.widgets.size > 1) {
+                            viewModel.importWidgetsFromCollection(collection.widgets) { res ->
+                                scope.launch {
+                                    res.fold(
+                                        onSuccess = { saved ->
+                                            currentDestination = AppDestination.WIDGETS
+                                            snackbarHostState.showSnackbar(
+                                                "Импортировано виджетов: ${saved.size}$warningSuffix"
+                                            )
+                                        },
+                                        onFailure = { err ->
+                                            snackbarHostState.showSnackbar(
+                                                "Ошибка сохранения коллекции: ${err.localizedMessage ?: "неизвестная ошибка"}"
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            val singleArchive = collection.widgets.firstOrNull()
+                            if (singleArchive == null) {
+                                snackbarHostState.showSnackbar("В архиве .wcr нет виджетов")
+                            } else {
+                                viewModel.importWidgetFromArchive(singleArchive) { saveResult ->
+                                    scope.launch {
+                                        saveResult.fold(
+                                            onSuccess = { saved ->
+                                                currentDestination = AppDestination.STUDIO
+                                                snackbarHostState.showSnackbar(
+                                                    "Виджет «${saved.title}» импортирован$warningSuffix"
+                                                )
+                                            },
+                                            onFailure = { err ->
+                                                snackbarHostState.showSnackbar(
+                                                    "Ошибка сохранения: ${err.localizedMessage ?: "неизвестная ошибка"}"
+                                                )
+                                            }
                                         )
                                     }
-                                )
+                                }
                             }
                         }
                     },
@@ -344,13 +410,41 @@ private fun WidgetCraftMainShell(
                         sizePreset = pending.sizePreset,
                         useMaterialTokens = pending.useMaterialTokens,
                         createdAtMillis = pending.createdAtMillis,
-                        refreshIntervalMillis = pending.refreshIntervalMillis
+                        refreshIntervalMillis = pending.refreshIntervalMillis,
+                        paletteOverride = pending.paletteOverride,
+                        backgroundAlpha = pending.backgroundAlpha,
+                        backgroundColorHex = pending.backgroundColorHex,
+                        shadowElevationDp = pending.shadowElevationDp,
+                        phpAutoescape = pending.phpAutoescape
                     )
                 } ?: error("Не удалось открыть файл для записи")
             }.onSuccess {
                 scope.launch { snackbarHostState.showSnackbar("Архив виджета (.wcr) сохранён") }
             }.onFailure { err ->
                 scope.launch { snackbarHostState.showSnackbar("Ошибка экспорта: ${err.localizedMessage}") }
+            }
+        }
+    }
+
+    val exportCollectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val pendingList = pendingCollectionExport
+        pendingCollectionExport = null
+        if (uri != null && !pendingList.isNullOrEmpty()) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            WidgetArchiveExporter.writeCollectionWcrZip(stream, pendingList)
+                        } ?: error("Не удалось открыть файл для записи")
+                    }
+                }
+                res.onSuccess {
+                    snackbarHostState.showSnackbar("Коллекция (${pendingList.size} шт.) экспортирована в .wcr")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("Ошибка экспорта коллекции: ${err.localizedMessage}")
+                }
             }
         }
     }
@@ -365,7 +459,12 @@ private fun WidgetCraftMainShell(
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
         refreshIntervalMillis: Long,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        paletteOverride: String = "",
+        backgroundAlpha: Float = 1.0f,
+        backgroundColorHex: String = "",
+        shadowElevationDp: Float = 0.0f,
+        phpAutoescape: Boolean = true
     ) {
         val resolvedCreatedAt = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
         pendingArchiveExport = PendingArchiveExport(
@@ -378,7 +477,12 @@ private fun WidgetCraftMainShell(
             sizePreset = sizePreset,
             useMaterialTokens = useMaterialTokens,
             refreshIntervalMillis = refreshIntervalMillis,
-            createdAtMillis = resolvedCreatedAt
+            createdAtMillis = resolvedCreatedAt,
+            paletteOverride = paletteOverride,
+            backgroundAlpha = backgroundAlpha,
+            backgroundColorHex = backgroundColorHex,
+            shadowElevationDp = shadowElevationDp,
+            phpAutoescape = phpAutoescape
         )
         val safeName = title.lowercase().replace(Regex("[^a-zа-я0-9]+"), "_").trim('_').ifBlank { "widget" }
         exportDocumentLauncher.launch("$safeName.wcr")
@@ -394,7 +498,12 @@ private fun WidgetCraftMainShell(
         sizePreset: WidgetSizePreset,
         useMaterialTokens: Boolean,
         refreshIntervalMillis: Long,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        paletteOverride: String = "",
+        backgroundAlpha: Float = 1.0f,
+        backgroundColorHex: String = "",
+        shadowElevationDp: Float = 0.0f,
+        phpAutoescape: Boolean = true
     ) {
         val manifestJson = WidgetArchiveExporter.buildManifestJson(
             title = title,
@@ -403,7 +512,12 @@ private fun WidgetCraftMainShell(
             useMaterialTokens = useMaterialTokens,
             createdAtMillis = createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
             refreshIntervalMillis = refreshIntervalMillis,
-            includePhp = phpCode.isNotBlank()
+            includePhp = phpCode.isNotBlank(),
+            paletteOverride = paletteOverride,
+            backgroundAlpha = backgroundAlpha,
+            backgroundColorHex = backgroundColorHex,
+            shadowElevationDp = shadowElevationDp,
+            phpAutoescape = phpAutoescape
         )
         val shareText = buildString {
             appendLine("=== manifest.json ===")
@@ -439,9 +553,26 @@ private fun WidgetCraftMainShell(
         jsCode: String,
         phpCode: String,
         sizePreset: WidgetSizePreset,
-        useMaterialTokens: Boolean
+        useMaterialTokens: Boolean,
+        paletteOverride: String = "",
+        backgroundAlpha: Float = 1.0f,
+        backgroundColorHex: String = "",
+        shadowElevationDp: Float = 0.0f,
+        phpAutoescape: Boolean = true
     ) {
         scope.launch {
+            val effectivePalette = resolveEffectivePalette(themePrefs.palette, paletteOverride)
+            val resolvedColorScheme = resolveWidgetCraftColorScheme(
+                context = context,
+                themeMode = themePrefs.themeMode,
+                palette = effectivePalette
+            )
+            val isDarkNow = when (themePrefs.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+            }
             val renderResult = HtmlWidgetSnapshotRenderer.renderAndSaveSnapshot(
                 context = context,
                 localWidgetId = widgetId,
@@ -450,9 +581,15 @@ private fun WidgetCraftMainShell(
                 jsCode = jsCode,
                 sizePreset = sizePreset,
                 useMaterialTokens = useMaterialTokens,
-                colorScheme = colorScheme,
+                colorScheme = resolvedColorScheme,
                 phpCode = phpCode,
-                widgetTitle = title
+                widgetTitle = title,
+                backgroundAlpha = backgroundAlpha,
+                backgroundColorHex = backgroundColorHex,
+                shadowElevationDp = shadowElevationDp,
+                phpAutoescape = phpAutoescape,
+                paletteName = effectivePalette.name.lowercase(),
+                isDarkTheme = isDarkNow
             )
             if (renderResult.isFailure) {
                 snackbarHostState.showSnackbar("Не удалось подготовить виджет к закреплению")
@@ -582,6 +719,16 @@ private fun WidgetCraftMainShell(
         val preview = fullscreenWidget!!
         FullscreenWidgetPreviewDialog(
             data = preview,
+            appThemePrefs = themePrefs,
+            onOpenAppScreen = { screen ->
+                fullscreenWidget = null
+                navigateByScreenRoute(screen)
+            },
+            onBridgeMessage = { key, value ->
+                scope.launch {
+                    snackbarHostState.showSnackbar("Виджет сохранил $key = $value")
+                }
+            },
             onEditInStudio = preview.project?.let { project ->
                 {
                     fullscreenWidget = null
@@ -839,6 +986,12 @@ private fun WidgetCraftMainShell(
                                         phpCode = widget.phpCode,
                                         sizePreset = widget.resolvedSizePreset(),
                                         useMaterialTokens = widget.useMaterialTokens,
+                                        paletteOverride = widget.paletteOverride,
+                                        backgroundAlpha = widget.backgroundAlpha,
+                                        backgroundColorHex = widget.backgroundColorHex,
+                                        shadowElevationDp = widget.shadowElevationDp,
+                                        phpAutoescape = widget.phpAutoescape,
+                                        localWidgetId = widget.id,
                                         project = widget
                                     )
                                 },
@@ -860,6 +1013,24 @@ private fun WidgetCraftMainShell(
                                         }
                                     }
                                 },
+                                onDuplicateWithSize = { widget, targetPreset, adaptCss ->
+                                    viewModel.duplicateWidgetWithSize(widget, targetPreset, adaptCss) { res ->
+                                        scope.launch {
+                                            res.onSuccess {
+                                                snackbarHostState.showSnackbar("Создана копия ${targetPreset.label}")
+                                            }.onFailure { err ->
+                                                snackbarHostState.showSnackbar("Ошибка: ${err.localizedMessage}")
+                                            }
+                                        }
+                                    }
+                                },
+                                onExportCollectionWcr = { widgets ->
+                                    if (widgets.isNotEmpty()) {
+                                        pendingCollectionExport = widgets
+                                        exportCollectionLauncher.launch("widgetcraft_collection.wcr")
+                                    }
+                                },
+                                appThemePrefs = themePrefs,
                                 onExportWcr = { widget ->
                                     launchExportWcr(
                                         title = widget.title,
@@ -871,7 +1042,12 @@ private fun WidgetCraftMainShell(
                                         sizePreset = widget.resolvedSizePreset(),
                                         useMaterialTokens = widget.useMaterialTokens,
                                         refreshIntervalMillis = widget.resolvedRefreshIntervalMillis(),
-                                        createdAtMillis = widget.createdAtMillis
+                                        createdAtMillis = widget.createdAtMillis,
+                                        paletteOverride = widget.paletteOverride,
+                                        backgroundAlpha = widget.backgroundAlpha,
+                                        backgroundColorHex = widget.backgroundColorHex,
+                                        shadowElevationDp = widget.shadowElevationDp,
+                                        phpAutoescape = widget.phpAutoescape
                                     )
                                 },
                                 onPinToHomeScreen = { widget ->
@@ -883,13 +1059,19 @@ private fun WidgetCraftMainShell(
                                         jsCode = widget.jsCode,
                                         phpCode = widget.phpCode,
                                         sizePreset = widget.resolvedSizePreset(),
-                                        useMaterialTokens = widget.useMaterialTokens
+                                        useMaterialTokens = widget.useMaterialTokens,
+                                        paletteOverride = widget.paletteOverride,
+                                        backgroundAlpha = widget.backgroundAlpha,
+                                        backgroundColorHex = widget.backgroundColorHex,
+                                        shadowElevationDp = widget.shadowElevationDp,
+                                        phpAutoescape = widget.phpAutoescape
                                     )
                                 },
                                 onDelete = { widget ->
                                     viewModel.deleteWidget(widget.id) { res ->
                                         scope.launch {
                                             res.onSuccess {
+                                                WidgetStateStore.clearState(context, widget.id)
                                                 WidgetBackgroundUpdateScheduler.syncScheduleAsync(context)
                                                 snackbarHostState.showSnackbar("Виджет удалён")
                                             }.onFailure { err ->
@@ -922,11 +1104,51 @@ private fun WidgetCraftMainShell(
                                 onConsoleMessage = viewModel::appendConsoleLog,
                                 onClearConsole = viewModel::clearConsole,
                                 onInsertSnippet = viewModel::appendSnippetToActiveTab,
+                                appThemePrefs = themePrefs,
+                                onPaletteOverrideChange = viewModel::updatePaletteOverride,
+                                onBackgroundAlphaChange = viewModel::updateBackgroundAlpha,
+                                onBackgroundColorHexChange = viewModel::updateBackgroundColorHex,
+                                onShadowElevationDpChange = viewModel::updateShadowElevationDp,
+                                onPhpAutoescapeChange = viewModel::updatePhpAutoescape,
+                                onUndo = viewModel::undo,
+                                onRedo = viewModel::redo,
+                                onSaveVersionSnapshot = viewModel::saveVersionSnapshot,
+                                onRestoreVersionSnapshot = viewModel::restoreVersionSnapshot,
+                                onOpenAppScreen = ::navigateByScreenRoute,
+                                onBridgeMessage = { key, value ->
+                                    viewModel.appendConsoleLog(
+                                        com.example.model.ConsoleLevel.LOG,
+                                        "[Bridge] $key = $value",
+                                        0
+                                    )
+                                },
+                                onFullHtmlCopiedFeedback = {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Полный HTML-документ скопирован")
+                                    }
+                                },
                                 onSave = {
                                     viewModel.saveCurrentWidgetWithId { res ->
                                         scope.launch {
                                             res.onSuccess { savedId ->
                                                 if (WidgetBindingStore.hasBindingsForWidget(context, savedId)) {
+                                                    val effectivePalette = resolveEffectivePalette(
+                                                        themePrefs.palette,
+                                                        editorState.paletteOverride
+                                                    )
+                                                    val widgetColorScheme = resolveWidgetCraftColorScheme(
+                                                        context = context,
+                                                        themeMode = themePrefs.themeMode,
+                                                        palette = effectivePalette
+                                                    )
+                                                    val isDarkNow = when (themePrefs.themeMode) {
+                                                        ThemeMode.DARK -> true
+                                                        ThemeMode.LIGHT -> false
+                                                        ThemeMode.SYSTEM ->
+                                                            (context.resources.configuration.uiMode and
+                                                                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                                                                android.content.res.Configuration.UI_MODE_NIGHT_YES
+                                                    }
                                                     HeadlessWidgetRuntimePool.invalidateForLocalWidget(context, savedId)
                                                     HtmlWidgetSnapshotRenderer.renderAndSaveSnapshot(
                                                         context = context,
@@ -936,9 +1158,15 @@ private fun WidgetCraftMainShell(
                                                         jsCode = editorState.jsCode,
                                                         sizePreset = editorState.sizePreset,
                                                         useMaterialTokens = editorState.useMaterialTokens,
-                                                        colorScheme = colorScheme,
+                                                        colorScheme = widgetColorScheme,
                                                         phpCode = editorState.phpCode,
-                                                        widgetTitle = editorState.title
+                                                        widgetTitle = editorState.title,
+                                                        backgroundAlpha = editorState.backgroundAlpha,
+                                                        backgroundColorHex = editorState.backgroundColorHex,
+                                                        shadowElevationDp = editorState.shadowElevationDp,
+                                                        phpAutoescape = editorState.phpAutoescape,
+                                                        paletteName = effectivePalette.name.lowercase(),
+                                                        isDarkTheme = isDarkNow
                                                     )
                                                     WidgetCraftAppWidgetProvider.updateAllForLocalWidget(
                                                         context = context,
@@ -965,7 +1193,12 @@ private fun WidgetCraftMainShell(
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
                                         refreshIntervalMillis = editorState.refreshIntervalMillis,
-                                        createdAtMillis = editorState.createdAtMillis
+                                        createdAtMillis = editorState.createdAtMillis,
+                                        paletteOverride = editorState.paletteOverride,
+                                        backgroundAlpha = editorState.backgroundAlpha,
+                                        backgroundColorHex = editorState.backgroundColorHex,
+                                        shadowElevationDp = editorState.shadowElevationDp,
+                                        phpAutoescape = editorState.phpAutoescape
                                     )
                                 },
                                 onShareCode = {
@@ -979,7 +1212,12 @@ private fun WidgetCraftMainShell(
                                         sizePreset = editorState.sizePreset,
                                         useMaterialTokens = editorState.useMaterialTokens,
                                         refreshIntervalMillis = editorState.refreshIntervalMillis,
-                                        createdAtMillis = editorState.createdAtMillis
+                                        createdAtMillis = editorState.createdAtMillis,
+                                        paletteOverride = editorState.paletteOverride,
+                                        backgroundAlpha = editorState.backgroundAlpha,
+                                        backgroundColorHex = editorState.backgroundColorHex,
+                                        shadowElevationDp = editorState.shadowElevationDp,
+                                        phpAutoescape = editorState.phpAutoescape
                                     )
                                 },
                                 onPinToHomeScreen = {
@@ -995,7 +1233,12 @@ private fun WidgetCraftMainShell(
                                                     jsCode = editorState.jsCode,
                                                     phpCode = editorState.phpCode,
                                                     sizePreset = editorState.sizePreset,
-                                                    useMaterialTokens = editorState.useMaterialTokens
+                                                    useMaterialTokens = editorState.useMaterialTokens,
+                                                    paletteOverride = editorState.paletteOverride,
+                                                    backgroundAlpha = editorState.backgroundAlpha,
+                                                    backgroundColorHex = editorState.backgroundColorHex,
+                                                    shadowElevationDp = editorState.shadowElevationDp,
+                                                    phpAutoescape = editorState.phpAutoescape
                                                 )
                                             }.onFailure { err ->
                                                 scope.launch {
@@ -1013,7 +1256,12 @@ private fun WidgetCraftMainShell(
                                             jsCode = editorState.jsCode,
                                             phpCode = editorState.phpCode,
                                             sizePreset = editorState.sizePreset,
-                                            useMaterialTokens = editorState.useMaterialTokens
+                                            useMaterialTokens = editorState.useMaterialTokens,
+                                            paletteOverride = editorState.paletteOverride,
+                                            backgroundAlpha = editorState.backgroundAlpha,
+                                            backgroundColorHex = editorState.backgroundColorHex,
+                                            shadowElevationDp = editorState.shadowElevationDp,
+                                            phpAutoescape = editorState.phpAutoescape
                                         )
                                     }
                                 },
@@ -1025,7 +1273,13 @@ private fun WidgetCraftMainShell(
                                         jsCode = editorState.jsCode,
                                         phpCode = editorState.phpCode,
                                         sizePreset = editorState.sizePreset,
-                                        useMaterialTokens = editorState.useMaterialTokens
+                                        useMaterialTokens = editorState.useMaterialTokens,
+                                        paletteOverride = editorState.paletteOverride,
+                                        backgroundAlpha = editorState.backgroundAlpha,
+                                        backgroundColorHex = editorState.backgroundColorHex,
+                                        shadowElevationDp = editorState.shadowElevationDp,
+                                        phpAutoescape = editorState.phpAutoescape,
+                                        localWidgetId = editorState.editingWidgetId ?: 0L
                                     )
                                 },
                                 onTokenCopiedFeedback = { token ->
@@ -1544,11 +1798,33 @@ private fun MaterialThemeCustomizerSheet(
 @Composable
 private fun FullscreenWidgetPreviewDialog(
     data: FullscreenWidgetData,
+    appThemePrefs: ThemePreferences,
+    onOpenAppScreen: (String) -> Unit,
+    onBridgeMessage: (String, String) -> Unit,
     onEditInStudio: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val htmlDoc = remember(data, colorScheme) {
+    val context = LocalContext.current
+    val systemDark = isSystemInDarkTheme()
+    val effectivePalette = resolveEffectivePalette(appThemePrefs.palette, data.paletteOverride)
+    val colorScheme = remember(context, appThemePrefs.themeMode, effectivePalette) {
+        resolveWidgetCraftColorScheme(
+            context = context,
+            themeMode = appThemePrefs.themeMode,
+            palette = effectivePalette
+        )
+    }
+    val isDarkTheme = when (appThemePrefs.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> systemDark
+    }
+    val textScale = LocalDensity.current.fontScale.coerceIn(0.6f, 2.5f)
+    var refreshRevision by remember(data) { mutableStateOf(1) }
+    val widgetStateMap = remember(data.localWidgetId, refreshRevision) {
+        if (data.localWidgetId > 0L) WidgetStateStore.loadState(context, data.localWidgetId) else emptyMap()
+    }
+    val htmlDoc = remember(data, colorScheme, textScale, isDarkTheme, widgetStateMap) {
         HtmlWidgetDocumentBuilder.buildPreviewDocument(
             htmlCode = data.htmlCode,
             cssCode = data.cssCode,
@@ -1557,7 +1833,21 @@ private fun FullscreenWidgetPreviewDialog(
             useMaterialTokens = data.useMaterialTokens,
             colorScheme = colorScheme,
             widgetTitle = data.title,
-            widgetSize = data.sizePreset.rawValue
+            widgetSize = data.sizePreset.rawValue,
+            textScale = textScale,
+            backgroundAlpha = data.backgroundAlpha,
+            backgroundColorHex = data.backgroundColorHex,
+            shadowElevationDp = data.shadowElevationDp,
+            phpAutoescape = data.phpAutoescape,
+            widgetState = widgetStateMap,
+            onPhpStateUpdated = { updated ->
+                if (data.localWidgetId > 0L) {
+                    WidgetStateStore.saveState(context, updated, localWidgetId = data.localWidgetId)
+                }
+            },
+            enableMutationObserver = true,
+            paletteName = effectivePalette.name.lowercase(),
+            isDarkTheme = isDarkTheme
         )
     }
 
@@ -1611,10 +1901,18 @@ private fun FullscreenWidgetPreviewDialog(
 
                 WidgetAspectStage(
                     htmlDocument = htmlDoc,
-                    runRevision = 1,
+                    runRevision = refreshRevision,
                     sizePreset = data.sizePreset,
                     cornerRadius = 28.dp,
                     interactive = true,
+                    localWidgetId = data.localWidgetId,
+                    paletteName = effectivePalette.name.lowercase(),
+                    isDarkTheme = isDarkTheme,
+                    textScale = textScale,
+                    previewDescription = "Полноэкранный предпросмотр виджета ${data.title.ifBlank { "виджета" }}",
+                    onRefreshRequested = { refreshRevision++ },
+                    onOpenAppScreen = onOpenAppScreen,
+                    onBridgeMessage = onBridgeMessage,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()

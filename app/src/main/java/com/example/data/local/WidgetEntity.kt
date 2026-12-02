@@ -18,6 +18,11 @@ data class WidgetEntity(
     val refreshIntervalMinutes: Int = 0,
     val refreshIntervalSeconds: Int = 0,
     val refreshIntervalMillis: Long = 0L,
+    val paletteOverride: String = "",
+    val backgroundAlpha: Float = 1.0f,
+    val backgroundColorHex: String = "",
+    val shadowElevationDp: Float = 0.0f,
+    val phpAutoescape: Boolean = true,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {

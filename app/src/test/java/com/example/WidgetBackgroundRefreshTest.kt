@@ -1,8 +1,11 @@
 package com.example
 
+import com.example.model.WidgetGestureType
 import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetTemplates
 import com.example.widget.WidgetBackgroundUpdateScheduler
+import com.example.widget.WidgetBindingStore
+import com.example.widget.WidgetCraftAppWidgetProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -204,5 +207,63 @@ class WidgetBackgroundRefreshTest {
         )
         assertNotNull(halfSecondDelay)
         assertEquals(300L, halfSecondDelay!!)
+    }
+
+    @Test
+    fun `computeNormalizedTapFromGridCell compensates for AppWidgetOptions letterboxing`() {
+        // Host is wider (400x100, ratio 4.0) than square rendered bitmap (ratio 1.0)
+        // Left/right pillarbox means x in host space maps closer to center [0.375..0.625] -> normalized [0..1]
+        val (centerX, centerY) = WidgetCraftAppWidgetProvider.computeNormalizedTapFromGridCell(
+            col = 1,
+            row = 2,
+            hostWidthDp = 400,
+            hostHeightDp = 100,
+            renderedAspectRatio = 1.0f
+        )
+        // col 1 center in 4 cols is 0.375, which sits at the left edge of a centered 0.25-wide square
+        assertTrue(centerX <= 0.1f)
+        assertTrue(centerY in 0.35f..0.48f)
+
+        val (midX, _) = WidgetCraftAppWidgetProvider.computeNormalizedTapFromGridCell(
+            col = 0,
+            row = 0,
+            hostWidthDp = 180,
+            hostHeightDp = 180,
+            renderedAspectRatio = 1.0f
+        )
+        assertEquals(0.125f, midX, 0.01f)
+    }
+
+    @Test
+    fun `classifyTapGesture detects double_tap within time and spatial threshold`() {
+        val g1 = WidgetBindingStore.classifyTapGesture(
+            lastTapMs = 1_000L,
+            lastX = 0.5f,
+            lastY = 0.5f,
+            nowMs = 1_250L,
+            x = 0.54f,
+            y = 0.52f
+        )
+        assertEquals(WidgetGestureType.DOUBLE_TAP, g1)
+
+        val slowSecondTap = WidgetBindingStore.classifyTapGesture(
+            lastTapMs = 1_000L,
+            lastX = 0.5f,
+            lastY = 0.5f,
+            nowMs = 1_900L,
+            x = 0.5f,
+            y = 0.5f
+        )
+        assertEquals(WidgetGestureType.TAP, slowSecondTap)
+
+        val farSecondTap = WidgetBindingStore.classifyTapGesture(
+            lastTapMs = 1_000L,
+            lastX = 0.1f,
+            lastY = 0.1f,
+            nowMs = 1_200L,
+            x = 0.85f,
+            y = 0.85f
+        )
+        assertEquals(WidgetGestureType.TAP, farSecondTap)
     }
 }

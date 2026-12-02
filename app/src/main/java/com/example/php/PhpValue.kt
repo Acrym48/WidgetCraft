@@ -136,6 +136,25 @@ class PhpCallable(
     override fun toPhpDouble(): Double = 1.0
 }
 
+class PhpObject(
+    val className: String,
+    val properties: MutableMap<String, PhpVal> = linkedMapOf()
+) : PhpVal {
+    override fun toPhpBool(): Boolean = true
+    override fun toPhpString(): String =
+        properties["message"]?.toPhpString()?.takeIf { it.isNotEmpty() } ?: "Object($className)"
+    override fun toPhpLong(): Long = 1L
+    override fun toPhpDouble(): Double = 1.0
+
+    override fun copyValue(): PhpVal {
+        val copied = LinkedHashMap<String, PhpVal>(properties.size)
+        for ((k, v) in properties) {
+            copied[k] = v.copyValue()
+        }
+        return PhpObject(className, copied)
+    }
+}
+
 object PhpOps {
     fun strictEquals(a: PhpVal, b: PhpVal): Boolean = when {
         a === PhpNull && b === PhpNull -> true

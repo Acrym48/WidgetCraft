@@ -24,6 +24,50 @@ import kotlin.random.Random
 
 object PhpBuiltins {
 
+    const val JSON_NUMERIC_CHECK = 32
+    const val JSON_UNESCAPED_SLASHES = 64
+    const val JSON_PRETTY_PRINT = 128
+    const val JSON_UNESCAPED_UNICODE = 256
+    const val PREG_SPLIT_NO_EMPTY = 1
+
+    val supportedFunctionNames: Set<String> = setOf(
+        // Date & Time
+        "time", "microtime", "date", "date_default_timezone_set", "date_default_timezone_get",
+        "mktime", "strtotime",
+        // Strings & Regex
+        "strlen", "mb_strlen", "substr", "mb_substr", "strpos",
+        "str_contains", "str_starts_with", "str_ends_with",
+        "str_replace", "str_ireplace", "strtolower", "mb_strtolower", "strtoupper", "mb_strtoupper",
+        "ucfirst", "trim", "ltrim", "rtrim", "explode", "implode", "join",
+        "str_repeat", "str_pad", "sprintf", "number_format",
+        "htmlspecialchars", "htmlentities", "nl2br", "strip_tags",
+        "preg_match", "preg_replace", "preg_split",
+        // Math
+        "abs", "round", "ceil", "floor", "min", "max", "pow", "sqrt",
+        "sin", "cos", "tan", "deg2rad", "rad2deg", "pi", "fmod", "intdiv",
+        "rand", "mt_rand",
+        // Arrays & Types
+        "count", "sizeof", "is_array", "is_string", "is_int", "is_integer",
+        "is_float", "is_double", "is_bool", "is_null", "is_numeric",
+        "in_array", "array_key_exists", "array_keys", "array_values", "array_reverse",
+        "array_merge", "array_slice", "array_sum", "array_map", "array_filter", "array_reduce",
+        "array_search", "array_unique", "array_flip", "array_diff", "array_intersect",
+        "sort", "rsort", "asort", "arsort", "ksort", "krsort",
+        "array_push", "array_pop", "array_shift", "array_unshift",
+        "range",
+        // Language pseudo-functions recognized by parser
+        "isset", "empty", "unset", "array", "echo", "print",
+        // JSON, encoding, conversions, constants & debug
+        "intval", "floatval", "doubleval", "strval", "boolval",
+        "json_encode", "json_decode", "base64_encode", "base64_decode",
+        "urlencode", "urldecode", "md5", "sha1", "define",
+        "error_log", "print_r", "var_dump"
+    )
+
+    fun isTimeOrRandomFunction(name: String): Boolean = name.lowercase(Locale.US) in setOf(
+        "time", "microtime", "date", "strtotime", "mktime", "rand", "mt_rand"
+    )
+
     interface Host {
         var timeZoneId: String
         fun invokeCallable(callable: PhpVal, args: List<PhpVal>, line: Int): PhpVal
@@ -209,6 +253,28 @@ object PhpBuiltins {
                 val regex = phpRegexToKotlin(pattern) ?: return PhpString(subject)
                 PhpString(regex.replace(subject, replacement))
             }
+            "preg_split" -> {
+                val pattern = args.getOrNull(0)?.toPhpString() ?: ""
+                val subject = args.getOrNull(1)?.toPhpString() ?: ""
+                val limit = args.getOrNull(2)?.toPhpLong()?.toInt() ?: -1
+                val flags = args.getOrNull(3)?.toPhpLong()?.toInt() ?: 0
+                val regex = phpRegexToKotlin(pattern) ?: return PhpBool(false)
+                val noEmpty = (flags and PREG_SPLIT_NO_EMPTY) != 0
+                val rawParts = if (limit > 0) {
+                    if (noEmpty) {
+                        val all = regex.split(subject).filter { it.isNotEmpty() }
+                        if (all.size <= limit) all else {
+                            all.take(limit - 1) + all.drop(limit - 1).joinToString("")
+                        }
+                    } else {
+                        regex.split(subject, limit = limit)
+                    }
+                } else {
+                    val splitList = regex.split(subject)
+                    if (noEmpty) splitList.filter { it.isNotEmpty() } else splitList
+                }
+                PhpArray.ofList(rawParts.map { PhpString(it) })
+            }
 
             // Math
             "abs" -> {
@@ -379,6 +445,79 @@ object PhpBuiltins {
                 }
                 acc
             }
+            "array_search" -> {
+                val needle = args.getOrNull(0) ?: PhpNull
+                val arr = args.getOrNull(1) as? PhpArray ?: return PhpBool(false)
+                val strict = args.getOrNull(2)?.toPhpBool() == true
+                for ((k, v) in arr.entries) {
+                    val matched = if (strict) PhpOps.strictEquals(v, needle) else PhpOps.looseEquals(v, needle)
+                    if (matched) {
+                        return k.toLongOrNull()?.let { PhpInt(it) } ?: PhpString(k)
+                    }
+                }
+                PhpBool(false)
+            }
+            "array_unique" -> {
+                val arr = args.getOrNull(0) as? PhpArray ?: return PhpArray()
+                val seen = HashSet<String>()
+                val out = PhpArray()
+                for ((k, v) in arr.entries) {
+                    val marker = v.toPhpString()
+                    if (seen.add(marker)) {
+                        out.entries[k] = v.copyValue()
+                        val ik = k.toLongOrNull()
+                        if (ik != null && ik >= out.nextIntKey) out.nextIntKey = ik + 1L
+                    }
+                }
+                out
+            }
+            "array_flip" -> {
+                val arr = args.getOrNull(0) as? PhpArray ?: return PhpArray()
+                val out = PhpArray()
+                for ((k, v) in arr.entries) {
+                    if (v is PhpInt || v is PhpString) {
+                        val newKey = PhpArray.keyToString(v)
+                        val newVal = k.toLongOrNull()?.let { PhpInt(it) } ?: PhpString(k)
+                        out.entries[newKey] = newVal
+                        val ik = newKey.toLongOrNull()
+                        if (ik != null && ik >= out.nextIntKey) out.nextIntKey = ik + 1L
+                    }
+                }
+                out
+            }
+            "array_diff" -> {
+                val first = args.getOrNull(0) as? PhpArray ?: return PhpArray()
+                val others = args.drop(1).mapNotNull { it as? PhpArray }
+                val out = PhpArray()
+                for ((k, v) in first.entries) {
+                    val inAnyOther = others.any { other ->
+                        other.entries.values.any { ov -> v.toPhpString() == ov.toPhpString() }
+                    }
+                    if (!inAnyOther) {
+                        out.entries[k] = v.copyValue()
+                        val ik = k.toLongOrNull()
+                        if (ik != null && ik >= out.nextIntKey) out.nextIntKey = ik + 1L
+                    }
+                }
+                out
+            }
+            "array_intersect" -> {
+                val first = args.getOrNull(0) as? PhpArray ?: return PhpArray()
+                val others = args.drop(1).mapNotNull { it as? PhpArray }
+                if (others.isEmpty()) return first.copyValue()
+                val out = PhpArray()
+                for ((k, v) in first.entries) {
+                    val inAllOthers = others.all { other ->
+                        other.entries.values.any { ov -> v.toPhpString() == ov.toPhpString() }
+                    }
+                    if (inAllOthers) {
+                        out.entries[k] = v.copyValue()
+                        val ik = k.toLongOrNull()
+                        if (ik != null && ik >= out.nextIntKey) out.nextIntKey = ik + 1L
+                    }
+                }
+                out
+            }
             "range" -> {
                 val startVal = args.getOrNull(0) ?: PhpInt(0)
                 val endVal = args.getOrNull(1) ?: PhpInt(0)
@@ -405,8 +544,16 @@ object PhpBuiltins {
                 out
             }
 
-            // JSON & Encoding & Constants
-            "json_encode" -> PhpString(toJson(args.getOrNull(0) ?: PhpNull))
+            // Conversions, JSON, Encoding & Constants
+            "intval" -> PhpInt(args.getOrNull(0)?.toPhpLong() ?: 0L)
+            "floatval", "doubleval" -> PhpFloat(args.getOrNull(0)?.toPhpDouble() ?: 0.0)
+            "strval" -> PhpString(args.getOrNull(0)?.toPhpString().orEmpty())
+            "boolval" -> PhpBool(args.getOrNull(0)?.toPhpBool() == true)
+            "json_encode" -> {
+                val value = args.getOrNull(0) ?: PhpNull
+                val flags = args.getOrNull(1)?.toPhpLong()?.toInt() ?: 0
+                PhpString(toJson(value, flags))
+            }
             "json_decode" -> fromJson(args.getOrNull(0)?.toPhpString() ?: "")
             "base64_encode" -> {
                 val s = args.getOrNull(0)?.toPhpString() ?: ""
@@ -631,34 +778,84 @@ object PhpBuiltins {
         return null
     }
 
-    private fun toJson(v: PhpVal): String = when (v) {
-        PhpNull -> "null"
-        is PhpBool -> if (v.value) "true" else "false"
-        is PhpInt -> v.value.toString()
-        is PhpFloat -> v.toPhpString()
-        is PhpString -> "\"${escapeJsonString(v.value)}\""
-        is PhpCallable -> "null"
-        is PhpArray -> {
-            val isList = v.entries.keys.withIndex().all { (idx, key) -> key == idx.toString() }
-            if (isList) {
-                v.entries.values.joinToString(prefix = "[", postfix = "]", separator = ",") { toJson(it) }
-            } else {
-                v.entries.entries.joinToString(prefix = "{", postfix = "}", separator = ",") { (k, item) ->
-                    "\"${escapeJsonString(k)}\":${toJson(item)}"
+    private fun toJson(v: PhpVal, flags: Int = 0, indentLevel: Int = 0): String {
+        val pretty = (flags and JSON_PRETTY_PRINT) != 0
+        val numericCheck = (flags and JSON_NUMERIC_CHECK) != 0
+        return when (v) {
+            PhpNull -> "null"
+            is PhpBool -> if (v.value) "true" else "false"
+            is PhpInt -> v.value.toString()
+            is PhpFloat -> v.toPhpString()
+            is PhpString -> {
+                if (numericCheck) {
+                    val trimmed = v.value.trim()
+                    if (trimmed.isNotEmpty()) {
+                        trimmed.toLongOrNull()?.let { return it.toString() }
+                        val d = trimmed.toDoubleOrNull()
+                        if (d != null && d.isFinite()) return trimmed
+                    }
+                }
+                "\"${escapeJsonString(v.value, flags)}\""
+            }
+            is PhpCallable -> "null"
+            is PhpObject -> {
+                if (v.properties.isEmpty()) "{}" else {
+                    val pad = if (pretty) "    ".repeat(indentLevel + 1) else ""
+                    val closePad = if (pretty) "    ".repeat(indentLevel) else ""
+                    val sep = if (pretty) ",\n" else ","
+                    val colon = if (pretty) ": " else ":"
+                    val open = if (pretty) "{\n" else "{"
+                    val close = if (pretty) "\n$closePad}" else "}"
+                    v.properties.entries.joinToString(prefix = open, postfix = close, separator = sep) { (k, item) ->
+                        "$pad\"${escapeJsonString(k, flags)}\"$colon${toJson(item, flags, indentLevel + 1)}"
+                    }
+                }
+            }
+            is PhpArray -> {
+                if (v.entries.isEmpty()) return "[]"
+                val isList = v.entries.keys.withIndex().all { (idx, key) -> key == idx.toString() }
+                val pad = if (pretty) "    ".repeat(indentLevel + 1) else ""
+                val closePad = if (pretty) "    ".repeat(indentLevel) else ""
+                val sep = if (pretty) ",\n" else ","
+                val colon = if (pretty) ": " else ":"
+                if (isList) {
+                    val open = if (pretty) "[\n" else "["
+                    val close = if (pretty) "\n$closePad]" else "]"
+                    v.entries.values.joinToString(prefix = open, postfix = close, separator = sep) {
+                        "$pad${toJson(it, flags, indentLevel + 1)}"
+                    }
+                } else {
+                    val open = if (pretty) "{\n" else "{"
+                    val close = if (pretty) "\n$closePad}" else "}"
+                    v.entries.entries.joinToString(prefix = open, postfix = close, separator = sep) { (k, item) ->
+                        "$pad\"${escapeJsonString(k, flags)}\"$colon${toJson(item, flags, indentLevel + 1)}"
+                    }
                 }
             }
         }
     }
 
-    private fun escapeJsonString(s: String): String = buildString {
+    private fun escapeJsonString(s: String, flags: Int = 0): String = buildString {
+        val unescapedUnicode = (flags and JSON_UNESCAPED_UNICODE) != 0
+        val unescapedSlashes = (flags and JSON_UNESCAPED_SLASHES) != 0
         for (c in s) {
             when (c) {
                 '"' -> append("\\\"")
                 '\\' -> append("\\\\")
+                '/' -> if (unescapedSlashes) append('/') else append("\\/")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
                 '\n' -> append("\\n")
                 '\r' -> append("\\r")
                 '\t' -> append("\\t")
-                else -> append(c)
+                else -> {
+                    val code = c.code
+                    if (code < 0x20 || (!unescapedUnicode && code > 0x7F)) {
+                        append("\\u").append(code.toString(16).padStart(4, '0'))
+                    } else {
+                        append(c)
+                    }
+                }
             }
         }
     }
@@ -666,50 +863,146 @@ object PhpBuiltins {
     private fun fromJson(raw: String): PhpVal {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return PhpNull
-        return runCatching {
-            when {
-                trimmed.startsWith("{") -> jsonObjToPhp(org.json.JSONObject(trimmed))
-                trimmed.startsWith("[") -> jsonArrToPhp(org.json.JSONArray(trimmed))
-                trimmed == "true" -> PhpBool(true)
-                trimmed == "false" -> PhpBool(false)
-                trimmed == "null" -> PhpNull
-                trimmed.startsWith("\"") && trimmed.endsWith("\"") && trimmed.length >= 2 ->
-                    PhpString(org.json.JSONTokener(trimmed).nextValue().toString())
-                trimmed.toLongOrNull() != null -> PhpInt(trimmed.toLong())
-                trimmed.toDoubleOrNull() != null -> PhpFloat(trimmed.toDouble())
-                else -> PhpNull
+        return runCatching { MiniJsonReader(trimmed).readTopLevel() }.getOrDefault(PhpNull)
+    }
+
+    private class MiniJsonReader(private val src: String) {
+        private var idx = 0
+
+        fun readTopLevel(): PhpVal {
+            skipWs()
+            val v = readValue()
+            skipWs()
+            return if (idx == src.length) v else PhpNull
+        }
+
+        private fun skipWs() {
+            while (idx < src.length && src[idx].isWhitespace()) idx++
+        }
+
+        private fun readValue(): PhpVal {
+            skipWs()
+            if (idx >= src.length) error("EOF")
+            return when (src[idx]) {
+                '{' -> readObject()
+                '[' -> readArray()
+                '"' -> PhpString(readString())
+                't' -> { expect("true"); PhpBool(true) }
+                'f' -> { expect("false"); PhpBool(false) }
+                'n' -> { expect("null"); PhpNull }
+                else -> readNumber()
             }
-        }.getOrDefault(PhpNull)
-    }
-
-    private fun jsonObjToPhp(obj: org.json.JSONObject): PhpArray {
-        val out = PhpArray()
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            out.entries[k] = anyJsonToPhp(obj.opt(k))
         }
-        return out
-    }
 
-    private fun jsonArrToPhp(arr: org.json.JSONArray): PhpArray {
-        val out = PhpArray()
-        for (i in 0 until arr.length()) {
-            out.set(null, anyJsonToPhp(arr.opt(i)))
+        private fun readObject(): PhpArray {
+            idx++ // {
+            val out = PhpArray()
+            skipWs()
+            if (idx < src.length && src[idx] == '}') {
+                idx++
+                return out
+            }
+            while (idx < src.length) {
+                skipWs()
+                val key = readString()
+                skipWs()
+                if (idx >= src.length || src[idx] != ':') error("Expected ':'")
+                idx++
+                out.entries[key] = readValue()
+                skipWs()
+                if (idx < src.length && src[idx] == ',') {
+                    idx++
+                } else {
+                    break
+                }
+            }
+            skipWs()
+            if (idx >= src.length || src[idx] != '}') error("Expected '}'")
+            idx++
+            return out
         }
-        return out
-    }
 
-    private fun anyJsonToPhp(value: Any?): PhpVal = when (value) {
-        null, org.json.JSONObject.NULL -> PhpNull
-        is Boolean -> PhpBool(value)
-        is Int -> PhpInt(value.toLong())
-        is Long -> PhpInt(value)
-        is Number -> PhpFloat(value.toDouble())
-        is String -> PhpString(value)
-        is org.json.JSONObject -> jsonObjToPhp(value)
-        is org.json.JSONArray -> jsonArrToPhp(value)
-        else -> PhpString(value.toString())
+        private fun readArray(): PhpArray {
+            idx++ // [
+            val out = PhpArray()
+            skipWs()
+            if (idx < src.length && src[idx] == ']') {
+                idx++
+                return out
+            }
+            while (idx < src.length) {
+                out.set(null, readValue())
+                skipWs()
+                if (idx < src.length && src[idx] == ',') {
+                    idx++
+                } else {
+                    break
+                }
+            }
+            skipWs()
+            if (idx >= src.length || src[idx] != ']') error("Expected ']'")
+            idx++
+            return out
+        }
+
+        private fun readString(): String {
+            if (idx >= src.length || src[idx] != '"') error("Expected '\"'")
+            idx++
+            val sb = StringBuilder()
+            while (idx < src.length) {
+                val c = src[idx++]
+                if (c == '"') return sb.toString()
+                if (c == '\\') {
+                    if (idx >= src.length) error("Unterminated escape")
+                    when (val esc = src[idx++]) {
+                        '"' -> sb.append('"')
+                        '\\' -> sb.append('\\')
+                        '/' -> sb.append('/')
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            if (idx + 4 > src.length) error("Bad unicode escape")
+                            val hex = src.substring(idx, idx + 4)
+                            sb.append(hex.toInt(16).toChar())
+                            idx += 4
+                        }
+                        else -> sb.append(esc)
+                    }
+                } else {
+                    sb.append(c)
+                }
+            }
+            error("Unterminated string")
+        }
+
+        private fun expect(lit: String) {
+            if (!src.regionMatches(idx, lit, 0, lit.length)) error("Expected $lit")
+            idx += lit.length
+        }
+
+        private fun readNumber(): PhpVal {
+            val start = idx
+            if (src[idx] == '-') idx++
+            while (idx < src.length && src[idx].isDigit()) idx++
+            var isFloat = false
+            if (idx < src.length && src[idx] == '.') {
+                isFloat = true
+                idx++
+                while (idx < src.length && src[idx].isDigit()) idx++
+            }
+            if (idx < src.length && (src[idx] == 'e' || src[idx] == 'E')) {
+                isFloat = true
+                idx++
+                if (idx < src.length && (src[idx] == '+' || src[idx] == '-')) idx++
+                while (idx < src.length && src[idx].isDigit()) idx++
+            }
+            val token = src.substring(start, idx)
+            if (token.isEmpty()) error("Bad number")
+            return if (isFloat) PhpFloat(token.toDouble()) else PhpInt(token.toLong())
+        }
     }
 
     private fun hashHex(algo: String, input: String): String {
@@ -722,6 +1015,15 @@ object PhpBuiltins {
             val pad = "    ".repeat(indent)
             append("Array\n").append(pad).append("(\n")
             for ((k, item) in v.entries) {
+                append(pad).append("    [").append(k).append("] => ")
+                append(formatPrintR(item, indent + 2)).append('\n')
+            }
+            append(pad).append(")")
+        }
+        is PhpObject -> buildString {
+            val pad = "    ".repeat(indent)
+            append("${v.className} Object\n").append(pad).append("(\n")
+            for ((k, item) in v.properties) {
                 append(pad).append("    [").append(k).append("] => ")
                 append(formatPrintR(item, indent + 2)).append('\n')
             }
@@ -740,6 +1042,14 @@ object PhpBuiltins {
             is PhpFloat -> "${pad}float(${v.toPhpString()})"
             is PhpString -> "${pad}string(${v.value.length}) \"${v.value}\""
             is PhpCallable -> "${pad}object(Closure)"
+            is PhpObject -> buildString {
+                append("${pad}object(${v.className})#${v.properties.size} {\n")
+                for ((k, item) in v.properties) {
+                    append("$pad  [\"$k\"]=>\n")
+                    append(formatVarDump(item, indent + 1)).append('\n')
+                }
+                append("$pad}")
+            }
             is PhpArray -> buildString {
                 append("${pad}array(${v.entries.size}) {\n")
                 for ((k, item) in v.entries) {

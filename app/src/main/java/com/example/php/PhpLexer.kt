@@ -52,6 +52,8 @@ enum class PhpTokenType {
     LBRACKET,
     RBRACKET,
     AT,
+    PIPE,
+    BACKSLASH,
     EOF
 }
 
@@ -317,6 +319,8 @@ object PhpLexer {
                         '[' -> PhpTokenType.LBRACKET
                         ']' -> PhpTokenType.RBRACKET
                         '@' -> PhpTokenType.AT
+                        '|' -> PhpTokenType.PIPE
+                        '\\' -> PhpTokenType.BACKSLASH
                         else -> throw PhpRuntimeException("Unexpected character '$ch'", line)
                     }
                     tokens += PhpToken(tokType, ch.toString(), line)

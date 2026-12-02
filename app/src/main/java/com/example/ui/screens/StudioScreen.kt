@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,22 +35,28 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +73,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -82,27 +90,45 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ThemePreferences
 import com.example.data.WidgetRepository
+import com.example.data.WidgetStateStore
 import com.example.model.AiProviderConfig
 import com.example.model.ConsoleEntry
 import com.example.model.ConsoleLevel
 import com.example.model.WidgetRefreshInterval
 import com.example.model.WidgetSizePreset
+import com.example.ui.editor.CodeAutocomplete
+import com.example.ui.editor.CodeLinter
+import com.example.ui.editor.CodeSyntaxVisualTransformation
+import com.example.ui.editor.LintDiagnostic
+import com.example.ui.editor.LintSeverity
+import com.example.ui.editor.LinterDiagnosticsBottomSheet
+import com.example.ui.editor.VersionHistoryBottomSheet
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MaterialYouPalette
+import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.colorSchemeToCssTokens
+import com.example.ui.theme.resolveEffectivePalette
+import com.example.ui.theme.resolveWidgetCraftColorScheme
 import com.example.ui.viewmodel.AiGenerationUiState
 import com.example.ui.viewmodel.EditorDraftState
 import com.example.ui.viewmodel.StudioCodeTab
 import com.example.ui.webview.HtmlWidgetDocumentBuilder
 import com.example.ui.webview.WidgetAspectStage
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -135,22 +161,69 @@ fun StudioScreen(
     onGenerateWithAi: (prompt: String, modifyExisting: Boolean, onSuccess: () -> Unit) -> Unit,
     onOpenAiSettings: () -> Unit,
     onResetAiState: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    appThemePrefs: ThemePreferences = ThemePreferences(),
+    onPaletteOverrideChange: (String) -> Unit = {},
+    onBackgroundAlphaChange: (Float) -> Unit = {},
+    onBackgroundColorHexChange: (String) -> Unit = {},
+    onShadowElevationDpChange: (Float) -> Unit = {},
+    onPhpAutoescapeChange: (Boolean) -> Unit = {},
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
+    onSaveVersionSnapshot: (String) -> Unit = {},
+    onRestoreVersionSnapshot: (Long) -> Unit = {},
+    onOpenAppScreen: (String) -> Unit = {},
+    onBridgeMessage: (String, String) -> Unit = { _, _ -> },
+    onFullHtmlCopiedFeedback: () -> Unit = {}
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    var renderedDocument by remember {
-        mutableStateOf(
-            HtmlWidgetDocumentBuilder.buildPreviewDocument(
-                htmlCode = editorState.htmlCode,
-                cssCode = editorState.cssCode,
-                jsCode = editorState.jsCode,
-                phpCode = editorState.phpCode,
-                useMaterialTokens = editorState.useMaterialTokens,
-                colorScheme = colorScheme,
-                widgetTitle = editorState.title,
-                widgetSize = editorState.sizePreset.rawValue
-            )
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val textScale = LocalDensity.current.fontScale.coerceIn(0.6f, 2.5f)
+    val systemDark = isSystemInDarkTheme()
+    val effectivePalette = resolveEffectivePalette(appThemePrefs.palette, editorState.paletteOverride)
+    val colorScheme = remember(context, appThemePrefs.themeMode, effectivePalette) {
+        resolveWidgetCraftColorScheme(
+            context = context,
+            themeMode = appThemePrefs.themeMode,
+            palette = effectivePalette
         )
+    }
+    val effectiveDark = when (appThemePrefs.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> systemDark
+    }
+    val localWidgetId = editorState.editingWidgetId ?: 0L
+    val widgetStateMap = remember(localWidgetId, editorState.runRevision) {
+        if (localWidgetId > 0L) WidgetStateStore.loadState(context, localWidgetId) else emptyMap()
+    }
+
+    fun buildDocSnapshot(): String = HtmlWidgetDocumentBuilder.buildPreviewDocument(
+        htmlCode = editorState.htmlCode,
+        cssCode = editorState.cssCode,
+        jsCode = editorState.jsCode,
+        phpCode = editorState.phpCode,
+        useMaterialTokens = editorState.useMaterialTokens,
+        colorScheme = colorScheme,
+        widgetTitle = editorState.title,
+        widgetSize = editorState.sizePreset.rawValue,
+        textScale = textScale,
+        backgroundAlpha = editorState.backgroundAlpha,
+        backgroundColorHex = editorState.backgroundColorHex,
+        shadowElevationDp = editorState.shadowElevationDp,
+        phpAutoescape = editorState.phpAutoescape,
+        widgetState = widgetStateMap,
+        onPhpStateUpdated = { updated ->
+            if (localWidgetId > 0L) {
+                WidgetStateStore.saveState(context, updated, localWidgetId = localWidgetId)
+            }
+        },
+        paletteName = effectivePalette.name.lowercase(),
+        isDarkTheme = effectiveDark
+    )
+
+    var renderedDocument by remember {
+        mutableStateOf(buildDocSnapshot())
     }
 
     LaunchedEffect(
@@ -161,34 +234,36 @@ fun StudioScreen(
         editorState.title,
         editorState.sizePreset,
         editorState.useMaterialTokens,
+        editorState.paletteOverride,
+        editorState.backgroundAlpha,
+        editorState.backgroundColorHex,
+        editorState.shadowElevationDp,
+        editorState.phpAutoescape,
         editorState.autoRun,
+        textScale,
         colorScheme
     ) {
         if (editorState.autoRun) {
             delay(320)
-            renderedDocument = HtmlWidgetDocumentBuilder.buildPreviewDocument(
-                htmlCode = editorState.htmlCode,
-                cssCode = editorState.cssCode,
-                jsCode = editorState.jsCode,
-                phpCode = editorState.phpCode,
-                useMaterialTokens = editorState.useMaterialTokens,
-                colorScheme = colorScheme,
-                widgetTitle = editorState.title,
-                widgetSize = editorState.sizePreset.rawValue
-            )
+            renderedDocument = buildDocSnapshot()
         }
     }
 
     LaunchedEffect(editorState.runRevision) {
-        renderedDocument = HtmlWidgetDocumentBuilder.buildPreviewDocument(
+        renderedDocument = buildDocSnapshot()
+    }
+
+    val lintDiagnostics = remember(
+        editorState.htmlCode,
+        editorState.cssCode,
+        editorState.jsCode,
+        editorState.phpCode
+    ) {
+        CodeLinter.lint(
             htmlCode = editorState.htmlCode,
             cssCode = editorState.cssCode,
             jsCode = editorState.jsCode,
-            phpCode = editorState.phpCode,
-            useMaterialTokens = editorState.useMaterialTokens,
-            colorScheme = colorScheme,
-            widgetTitle = editorState.title,
-            widgetSize = editorState.sizePreset.rawValue
+            phpCode = editorState.phpCode
         )
     }
 
@@ -196,6 +271,8 @@ fun StudioScreen(
     var showConsoleSheet by remember { mutableStateOf(false) }
     var showTokensSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
+    var showLinterSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
 
     if (showConsoleSheet) {
         ConsoleBottomSheet(
@@ -208,12 +285,30 @@ fun StudioScreen(
     if (showTokensSheet) {
         MaterialTokensBottomSheet(
             activeTab = editorState.activeTab,
+            textScale = textScale,
             onInsertToken = { varExpr ->
                 onInsertSnippet(varExpr)
                 showTokensSheet = false
             },
             onCopied = onTokenCopiedFeedback,
             onDismiss = { showTokensSheet = false }
+        )
+    }
+
+    if (showLinterSheet) {
+        LinterDiagnosticsBottomSheet(
+            diagnostics = lintDiagnostics,
+            onJumpToTab = onTabSelected,
+            onDismiss = { showLinterSheet = false }
+        )
+    }
+
+    if (showHistorySheet) {
+        VersionHistoryBottomSheet(
+            snapshots = editorState.versionHistory,
+            onCreateCheckpoint = { onSaveVersionSnapshot("Ручной снимок") },
+            onRestoreSnapshot = onRestoreVersionSnapshot,
+            onDismiss = { showHistorySheet = false }
         )
     }
 
@@ -237,6 +332,12 @@ fun StudioScreen(
         )
     }
 
+    fun copyFullHtmlDocument() {
+        val fullDoc = buildDocSnapshot()
+        clipboard.setText(AnnotatedString(fullDoc))
+        onFullHtmlCopiedFeedback()
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideLayout = maxWidth >= 840.dp
         val isImeVisible = WindowInsets.isImeVisible
@@ -257,17 +358,23 @@ fun StudioScreen(
                 ) {
                     StudioActionBar(
                         editorState = editorState,
+                        lintDiagnostics = lintDiagnostics,
                         previewCollapsed = false,
                         showCollapseButton = false,
                         onTogglePreview = {},
                         onManualRun = onManualRun,
                         onToggleAutoRun = onToggleAutoRun,
+                        onUndo = onUndo,
+                        onRedo = onRedo,
+                        onOpenHistory = { showHistorySheet = true },
+                        onOpenLinter = { showLinterSheet = true },
                         onOpenConsole = { showConsoleSheet = true },
                         onOpenTokens = { showTokensSheet = true },
                         onOpenAi = { showAiSheet = true },
                         onPinToHomeScreen = onPinToHomeScreen,
                         onFullscreen = onFullscreenPreview,
                         onExport = onExportWcr,
+                        onCopyFullHtml = ::copyFullHtmlDocument,
                         onSave = onSave
                     )
                     PreviewStageCard(
@@ -275,6 +382,13 @@ fun StudioScreen(
                         runRevision = editorState.runRevision,
                         sizePreset = editorState.sizePreset,
                         title = editorState.title,
+                        localWidgetId = localWidgetId,
+                        paletteName = effectivePalette.name.lowercase(),
+                        isDarkTheme = effectiveDark,
+                        textScale = textScale,
+                        onRefreshRequested = onManualRun,
+                        onOpenAppScreen = onOpenAppScreen,
+                        onBridgeMessage = onBridgeMessage,
                         onConsoleMessage = onConsoleMessage,
                         modifier = Modifier.weight(1f)
                     )
@@ -282,6 +396,7 @@ fun StudioScreen(
 
                 CodeEditorPanel(
                     editorState = editorState,
+                    isDarkSyntax = effectiveDark,
                     onTitleChange = onTitleChange,
                     onDescriptionChange = onDescriptionChange,
                     onHtmlChange = onHtmlChange,
@@ -292,10 +407,16 @@ fun StudioScreen(
                     onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                     onMaterialTokensChange = onMaterialTokensChange,
                     onFavoriteChange = onFavoriteChange,
+                    onPaletteOverrideChange = onPaletteOverrideChange,
+                    onBackgroundAlphaChange = onBackgroundAlphaChange,
+                    onBackgroundColorHexChange = onBackgroundColorHexChange,
+                    onShadowElevationDpChange = onShadowElevationDpChange,
+                    onPhpAutoescapeChange = onPhpAutoescapeChange,
                     onTabSelected = onTabSelected,
                     onInsertSnippet = onInsertSnippet,
                     onExportWcr = onExportWcr,
                     onShareCode = onShareCode,
+                    onCopyFullHtml = ::copyFullHtmlDocument,
                     onPinToHomeScreen = onPinToHomeScreen,
                     modifier = Modifier
                         .weight(0.56f)
@@ -315,6 +436,13 @@ fun StudioScreen(
                         runRevision = editorState.runRevision,
                         sizePreset = editorState.sizePreset,
                         title = editorState.title,
+                        localWidgetId = localWidgetId,
+                        paletteName = effectivePalette.name.lowercase(),
+                        isDarkTheme = effectiveDark,
+                        textScale = textScale,
+                        onRefreshRequested = onManualRun,
+                        onOpenAppScreen = onOpenAppScreen,
+                        onBridgeMessage = onBridgeMessage,
                         onConsoleMessage = onConsoleMessage,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -324,22 +452,29 @@ fun StudioScreen(
 
                 StudioActionBar(
                     editorState = editorState,
+                    lintDiagnostics = lintDiagnostics,
                     previewCollapsed = previewCollapsed,
                     showCollapseButton = true,
                     onTogglePreview = { previewCollapsed = !previewCollapsed },
                     onManualRun = onManualRun,
                     onToggleAutoRun = onToggleAutoRun,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                    onOpenHistory = { showHistorySheet = true },
+                    onOpenLinter = { showLinterSheet = true },
                     onOpenConsole = { showConsoleSheet = true },
                     onOpenTokens = { showTokensSheet = true },
                     onOpenAi = { showAiSheet = true },
                     onPinToHomeScreen = onPinToHomeScreen,
                     onFullscreen = onFullscreenPreview,
                     onExport = onExportWcr,
+                    onCopyFullHtml = ::copyFullHtmlDocument,
                     onSave = onSave
                 )
 
                 CodeEditorPanel(
                     editorState = editorState,
+                    isDarkSyntax = effectiveDark,
                     onTitleChange = onTitleChange,
                     onDescriptionChange = onDescriptionChange,
                     onHtmlChange = onHtmlChange,
@@ -350,10 +485,16 @@ fun StudioScreen(
                     onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                     onMaterialTokensChange = onMaterialTokensChange,
                     onFavoriteChange = onFavoriteChange,
+                    onPaletteOverrideChange = onPaletteOverrideChange,
+                    onBackgroundAlphaChange = onBackgroundAlphaChange,
+                    onBackgroundColorHexChange = onBackgroundColorHexChange,
+                    onShadowElevationDpChange = onShadowElevationDpChange,
+                    onPhpAutoescapeChange = onPhpAutoescapeChange,
                     onTabSelected = onTabSelected,
                     onInsertSnippet = onInsertSnippet,
                     onExportWcr = onExportWcr,
                     onShareCode = onShareCode,
+                    onCopyFullHtml = ::copyFullHtmlDocument,
                     onPinToHomeScreen = onPinToHomeScreen,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -370,6 +511,13 @@ private fun PreviewStageCard(
     runRevision: Int,
     sizePreset: WidgetSizePreset,
     title: String,
+    localWidgetId: Long,
+    paletteName: String,
+    isDarkTheme: Boolean,
+    textScale: Float,
+    onRefreshRequested: () -> Unit,
+    onOpenAppScreen: (String) -> Unit,
+    onBridgeMessage: (String, String) -> Unit,
     onConsoleMessage: (ConsoleLevel, String, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -401,6 +549,14 @@ private fun PreviewStageCard(
                 sizePreset = sizePreset,
                 cornerRadius = 24.dp,
                 interactive = true,
+                localWidgetId = localWidgetId,
+                paletteName = paletteName,
+                isDarkTheme = isDarkTheme,
+                textScale = textScale,
+                previewDescription = "Предпросмотр виджета ${title.ifBlank { "Без названия" }} (${sizePreset.label})",
+                onRefreshRequested = onRefreshRequested,
+                onOpenAppScreen = onOpenAppScreen,
+                onBridgeMessage = onBridgeMessage,
                 onConsoleMessage = onConsoleMessage,
                 modifier = Modifier
                     .fillMaxSize()
@@ -428,20 +584,28 @@ private fun PreviewStageCard(
 @Composable
 private fun StudioActionBar(
     editorState: EditorDraftState,
+    lintDiagnostics: List<LintDiagnostic>,
     previewCollapsed: Boolean,
     showCollapseButton: Boolean,
     onTogglePreview: () -> Unit,
     onManualRun: () -> Unit,
     onToggleAutoRun: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenLinter: () -> Unit,
     onOpenConsole: () -> Unit,
     onOpenTokens: () -> Unit,
     onOpenAi: () -> Unit,
     onPinToHomeScreen: () -> Unit,
     onFullscreen: () -> Unit,
     onExport: () -> Unit,
+    onCopyFullHtml: () -> Unit,
     onSave: () -> Unit
 ) {
-    val errorCount = editorState.consoleLogs.count { it.level == ConsoleLevel.ERROR }
+    val consoleErrorCount = editorState.consoleLogs.count { it.level == ConsoleLevel.ERROR }
+    val lintErrorCount = lintDiagnostics.count { it.severity == LintSeverity.ERROR }
+    val lintWarnCount = lintDiagnostics.count { it.severity == LintSeverity.WARNING }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -451,7 +615,7 @@ private fun StudioActionBar(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 FilledTonalIconButton(
                     onClick = onManualRun,
@@ -460,6 +624,28 @@ private fun StudioActionBar(
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "Запустить код"
+                    )
+                }
+
+                IconButton(
+                    onClick = onUndo,
+                    enabled = editorState.canUndo,
+                    modifier = Modifier.testTag("studio_undo_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Отменить"
+                    )
+                }
+
+                IconButton(
+                    onClick = onRedo,
+                    enabled = editorState.canRedo,
+                    modifier = Modifier.testTag("studio_redo_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = "Повторить"
                     )
                 }
 
@@ -574,7 +760,44 @@ private fun StudioActionBar(
             }
             item {
                 FilterChip(
-                    selected = errorCount > 0,
+                    selected = lintDiagnostics.isNotEmpty(),
+                    onClick = onOpenLinter,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            when {
+                                lintErrorCount > 0 -> "Линтер ($lintErrorCount ош.)"
+                                lintWarnCount > 0 -> "Линтер ($lintWarnCount)"
+                                else -> "Линтер"
+                            }
+                        )
+                    },
+                    modifier = Modifier.testTag("studio_linter_button")
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onOpenHistory,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("История (${editorState.versionHistory.size})") },
+                    modifier = Modifier.testTag("studio_history_button")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = consoleErrorCount > 0,
                     onClick = onOpenConsole,
                     leadingIcon = {
                         Icon(
@@ -585,7 +808,7 @@ private fun StudioActionBar(
                     },
                     label = {
                         val count = editorState.consoleLogs.size
-                        Text(if (errorCount > 0) "Консоль ($errorCount ош.)" else if (count > 0) "Консоль ($count)" else "Консоль")
+                        Text(if (consoleErrorCount > 0) "Консоль ($consoleErrorCount ош.)" else if (count > 0) "Консоль ($count)" else "Консоль")
                     },
                     modifier = Modifier.testTag("studio_console_button")
                 )
@@ -602,6 +825,20 @@ private fun StudioActionBar(
                     },
                     label = { Text("Токены MD3") },
                     modifier = Modifier.testTag("studio_tokens_button")
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onCopyFullHtml,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Копировать HTML") },
+                    modifier = Modifier.testTag("studio_copy_full_html_button")
                 )
             }
         }
@@ -784,6 +1021,7 @@ private fun AiAssistantBottomSheet(
 @Composable
 private fun CodeEditorPanel(
     editorState: EditorDraftState,
+    isDarkSyntax: Boolean,
     onTitleChange: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
     onHtmlChange: (String) -> Unit,
@@ -794,10 +1032,16 @@ private fun CodeEditorPanel(
     onRefreshIntervalMillisChange: (Long) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
+    onPaletteOverrideChange: (String) -> Unit,
+    onBackgroundAlphaChange: (Float) -> Unit,
+    onBackgroundColorHexChange: (String) -> Unit,
+    onShadowElevationDpChange: (Float) -> Unit,
+    onPhpAutoescapeChange: (Boolean) -> Unit,
     onTabSelected: (StudioCodeTab) -> Unit,
     onInsertSnippet: (String) -> Unit,
     onExportWcr: () -> Unit,
     onShareCode: () -> Unit,
+    onCopyFullHtml: () -> Unit,
     onPinToHomeScreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -833,7 +1077,9 @@ private fun CodeEditorPanel(
             when (editorState.activeTab) {
                 StudioCodeTab.HTML -> {
                     CodeEditorWorkspace(
+                        tab = StudioCodeTab.HTML,
                         code = editorState.htmlCode,
+                        isDarkSyntax = isDarkSyntax,
                         onCodeChange = onHtmlChange,
                         snippets = HTML_SNIPPETS,
                         onInsertSnippet = onInsertSnippet,
@@ -843,7 +1089,9 @@ private fun CodeEditorPanel(
 
                 StudioCodeTab.CSS -> {
                     CodeEditorWorkspace(
+                        tab = StudioCodeTab.CSS,
                         code = editorState.cssCode,
+                        isDarkSyntax = isDarkSyntax,
                         onCodeChange = onCssChange,
                         snippets = CSS_SNIPPETS,
                         onInsertSnippet = onInsertSnippet,
@@ -853,7 +1101,9 @@ private fun CodeEditorPanel(
 
                 StudioCodeTab.JS -> {
                     CodeEditorWorkspace(
+                        tab = StudioCodeTab.JS,
                         code = editorState.jsCode,
+                        isDarkSyntax = isDarkSyntax,
                         onCodeChange = onJsChange,
                         snippets = JS_SNIPPETS,
                         onInsertSnippet = onInsertSnippet,
@@ -863,7 +1113,9 @@ private fun CodeEditorPanel(
 
                 StudioCodeTab.PHP -> {
                     CodeEditorWorkspace(
+                        tab = StudioCodeTab.PHP,
                         code = editorState.phpCode,
+                        isDarkSyntax = isDarkSyntax,
                         onCodeChange = onPhpChange,
                         snippets = PHP_SNIPPETS,
                         onInsertSnippet = onInsertSnippet,
@@ -880,8 +1132,14 @@ private fun CodeEditorPanel(
                         onRefreshIntervalMillisChange = onRefreshIntervalMillisChange,
                         onMaterialTokensChange = onMaterialTokensChange,
                         onFavoriteChange = onFavoriteChange,
+                        onPaletteOverrideChange = onPaletteOverrideChange,
+                        onBackgroundAlphaChange = onBackgroundAlphaChange,
+                        onBackgroundColorHexChange = onBackgroundColorHexChange,
+                        onShadowElevationDpChange = onShadowElevationDpChange,
+                        onPhpAutoescapeChange = onPhpAutoescapeChange,
                         onExportWcr = onExportWcr,
                         onShareCode = onShareCode,
+                        onCopyFullHtml = onCopyFullHtml,
                         onPinToHomeScreen = onPinToHomeScreen
                     )
                 }
@@ -892,12 +1150,31 @@ private fun CodeEditorPanel(
 
 @Composable
 private fun CodeEditorWorkspace(
+    tab: StudioCodeTab,
     code: String,
+    isDarkSyntax: Boolean,
     onCodeChange: (String) -> Unit,
     snippets: List<Pair<String, String>>,
     onInsertSnippet: (String) -> Unit,
     editorTag: String
 ) {
+    var fieldValue by remember(tab) {
+        mutableStateOf(TextFieldValue(text = code, selection = TextRange(code.length)))
+    }
+    LaunchedEffect(code, tab) {
+        if (fieldValue.text != code) {
+            val safeCursor = fieldValue.selection.start.coerceIn(0, code.length)
+            fieldValue = TextFieldValue(text = code, selection = TextRange(safeCursor))
+        }
+    }
+
+    val syntaxTransformation = remember(tab, isDarkSyntax) {
+        CodeSyntaxVisualTransformation(tab = tab, isDark = isDarkSyntax)
+    }
+    val autocompleteSuggestions = remember(fieldValue.text, fieldValue.selection, tab) {
+        CodeAutocomplete.suggest(fieldValue.text, fieldValue.selection.start, tab)
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -917,6 +1194,49 @@ private fun CodeEditorWorkspace(
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
+                }
+            }
+        }
+
+        if (autocompleteSuggestions.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(autocompleteSuggestions, key = { it.label }) { suggestion ->
+                    Surface(
+                        onClick = {
+                            val (nextText, nextCursor) = CodeAutocomplete.applySuggestion(
+                                text = fieldValue.text,
+                                cursor = fieldValue.selection.start,
+                                suggestion = suggestion
+                            )
+                            fieldValue = TextFieldValue(
+                                text = nextText,
+                                selection = TextRange(nextCursor.coerceIn(0, nextText.length))
+                            )
+                            onCodeChange(nextText)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = suggestion.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = suggestion.detail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -958,8 +1278,15 @@ private fun CodeEditorWorkspace(
                         .horizontalScroll(hScroll)
                 ) {
                     BasicTextField(
-                        value = code,
-                        onValueChange = onCodeChange,
+                        value = fieldValue,
+                        onValueChange = { next ->
+                            val textChanged = next.text != fieldValue.text
+                            fieldValue = next
+                            if (textChanged) {
+                                onCodeChange(next.text)
+                            }
+                        },
+                        visualTransformation = syntaxTransformation,
                         textStyle = TextStyle(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 13.sp,
@@ -1003,8 +1330,14 @@ private fun WidgetSettingsPane(
     onRefreshIntervalMillisChange: (Long) -> Unit,
     onMaterialTokensChange: (Boolean) -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
+    onPaletteOverrideChange: (String) -> Unit,
+    onBackgroundAlphaChange: (Float) -> Unit,
+    onBackgroundColorHexChange: (String) -> Unit,
+    onShadowElevationDpChange: (Float) -> Unit,
+    onPhpAutoescapeChange: (Boolean) -> Unit,
     onExportWcr: () -> Unit,
     onShareCode: () -> Unit,
+    onCopyFullHtml: () -> Unit,
     onPinToHomeScreen: () -> Unit
 ) {
     Column(
@@ -1048,6 +1381,85 @@ private fun WidgetSettingsPane(
                     onClick = { onSizePresetChange(preset) },
                     label = { Text(preset.label) }
                 )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Палитра виджета",
+                style = MaterialTheme.typography.titleSmall
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = editorState.paletteOverride.isBlank(),
+                        onClick = { onPaletteOverrideChange("") },
+                        label = { Text("Как в приложении") }
+                    )
+                }
+                items(MaterialYouPalette.entries) { palette ->
+                    FilterChip(
+                        selected = editorState.paletteOverride.equals(palette.name, ignoreCase = true),
+                        onClick = { onPaletteOverrideChange(palette.name) },
+                        label = { Text(palette.displayName) }
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Фон и тень контейнера", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = editorState.backgroundColorHex,
+                    onValueChange = onBackgroundColorHexChange,
+                    label = { Text("Цвет фона (#RRGGBB или пусто)") },
+                    placeholder = { Text("#1C1B1F") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Прозрачность фона", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${(editorState.backgroundAlpha * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Slider(
+                        value = editorState.backgroundAlpha.coerceIn(0f, 1f),
+                        onValueChange = onBackgroundAlphaChange,
+                        valueRange = 0f..1f
+                    )
+                }
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Тень (elevation)", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${editorState.shadowElevationDp.roundToInt()} dp",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Slider(
+                        value = editorState.shadowElevationDp.coerceIn(0f, 24f),
+                        onValueChange = onShadowElevationDpChange,
+                        valueRange = 0f..24f
+                    )
+                }
             }
         }
 
@@ -1155,7 +1567,7 @@ private fun WidgetSettingsPane(
                 )
             }
             Text(
-                text = "Интервалы от 0.5 сек работают при включённом экране. Для часов и живых виджетов задайте в JS window.onWidgetUpdate = fn.",
+                text = "Ограничения AlarmManager.RTC и Doze: частые тики (от 0.5 сек) выполняются при включённом экране. В спящем режиме (Doze) Android откладывает будильники RTC и группирует обновления (примерно до 9–15 мин). Для плавных часов используйте в JS window.onWidgetUpdate = fn.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1175,7 +1587,7 @@ private fun WidgetSettingsPane(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Токены Material You (--md-*)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Автоматически передаёт системную палитру в CSS",
+                            "Передаёт системную палитру и --md-text-scale в CSS",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1183,6 +1595,27 @@ private fun WidgetSettingsPane(
                     Switch(
                         checked = editorState.useMaterialTokens,
                         onCheckedChange = onMaterialTokensChange
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Autoescape для <?= ?> в PHP", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Автоматически экранирует HTML в коротких тегах <?= ... ?> для защиты от XSS",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = editorState.phpAutoescape,
+                        onCheckedChange = onPhpAutoescapeChange
                     )
                 }
 
@@ -1219,6 +1652,18 @@ private fun WidgetSettingsPane(
             Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Добавить на главный экран")
+        }
+
+        FilledTonalButton(
+            onClick = onCopyFullHtml,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_copy_full_html_button")
+        ) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Копировать полный HTML-документ")
         }
 
         Row(
@@ -1334,13 +1779,16 @@ private fun ConsoleBottomSheet(
 @Composable
 private fun MaterialTokensBottomSheet(
     activeTab: StudioCodeTab,
+    textScale: Float = 1.0f,
     onInsertToken: (String) -> Unit,
     onCopied: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
-    val tokens = remember(colorScheme) { colorSchemeToCssTokens(colorScheme).entries.toList() }
+    val tokens = remember(colorScheme, textScale) {
+        colorSchemeToCssTokens(colorScheme, textScale).entries.toList()
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1372,9 +1820,15 @@ private fun MaterialTokensBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.height(340.dp)
             ) {
-                items(tokens, key = { it.key }) { (tokenName, hexValue) ->
-                    val parsedColor = remember(hexValue) {
-                        androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(hexValue))
+                items(tokens, key = { it.key }) { (tokenName, tokenValue) ->
+                    val parsedColor = remember(tokenValue) {
+                        if (tokenValue.startsWith("#")) {
+                            runCatching {
+                                androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(tokenValue))
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
                     }
                     Surface(
                         onClick = {
@@ -1394,12 +1848,29 @@ private fun MaterialTokensBottomSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(parsedColor)
-                            )
+                            if (parsedColor != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(parsedColor)
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.TextFields,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = tokenName,
@@ -1409,7 +1880,11 @@ private fun MaterialTokensBottomSheet(
                                     )
                                 )
                                 Text(
-                                    text = hexValue,
+                                    text = if (tokenName == "--md-text-scale") {
+                                        "Системный масштаб текста: $tokenValue"
+                                    } else {
+                                        tokenValue
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = JetBrainsMonoFontFamily
                                     ),
@@ -1440,20 +1915,23 @@ private val HTML_SNIPPETS = listOf(
 private val CSS_SNIPPETS = listOf(
     "var(--md-primary)" to "var(--md-primary)",
     "var(--md-primary-container)" to "var(--md-primary-container)",
+    "--md-text-scale" to "calc(14px * var(--md-text-scale, 1))",
     "flex" to "\ndisplay: flex;\nalign-items: center;\njustify-content: center;",
     "radius" to "\nborder-radius: 24px;"
 )
 
 private val JS_SNIPPETS = listOf(
+    "onWidgetUpdate" to "\nwindow.onWidgetUpdate = () => {\n  // Вызывается по таймеру виджета без перезагрузки\n};",
+    "WidgetCraft.refresh()" to "\nwindow.WidgetCraft?.refresh();",
     "getById" to "\ndocument.getElementById('')",
     "onClick" to "\n.addEventListener('click', () => {\n  \n});",
-    "setInterval" to "\nsetInterval(() => {\n  \n}, 1000);",
     "console.log" to "\nconsole.log('');"
 )
 
 private val PHP_SNIPPETS = listOf(
     "<?php ?>" to "<?php\n\n?>",
     "<?= ?>" to "<?= \$value ?>",
+    "\$_WIDGET_STATE" to "\n\$count = (int)(\$_WIDGET_STATE['count'] ?? 0) + 1;\n\$_WIDGET_STATE['count'] = \$count;",
     "echo" to "\necho \"\";",
     "date('H:i')" to "date('H:i')",
     "foreach" to "\nforeach (\$items as \$item) {\n  echo htmlspecialchars(\$item);\n}"

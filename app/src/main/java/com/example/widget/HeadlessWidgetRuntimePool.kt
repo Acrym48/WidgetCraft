@@ -1,7 +1,10 @@
 package com.example.widget
 
 import android.annotation.SuppressLint
+import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -12,16 +15,25 @@ import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.material3.ColorScheme
+import com.example.MainActivity
 import com.example.data.ThemePreferencesRepository
+import com.example.data.WidgetStateStore
 import com.example.data.local.WidgetEntity
+import com.example.model.WidgetGestureType
 import com.example.model.WidgetSizePreset
 import com.example.ui.theme.MaterialYouPalette
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.resolveEffectivePalette
 import com.example.ui.theme.resolveWidgetCraftColorScheme
 import com.example.ui.webview.HtmlWidgetDocumentBuilder
+import com.example.ui.webview.WidgetCraftBridge
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,11 +52,16 @@ object HeadlessWidgetRuntimePool {
         var localWidgetId: Long,
         var contentSignature: Int,
         var widthPx: Int,
-        var heightPx: Int
+        var heightPx: Int,
+        var themeJson: String = "{}",
+        var deviceJson: String = "{}",
+        @Volatile var lastCaptureAtMs: Long = 0L,
+        @Volatile var isRendering: Boolean = false
     )
 
     private val entries = ConcurrentHashMap<Int, RuntimeEntry>()
     private val runtimeMutex = Mutex()
+    private val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val visualRequestSeq = AtomicLong(1L)
 
     fun resolvePixelSize(
@@ -107,6 +124,47 @@ object HeadlessWidgetRuntimePool {
         return w to h
     }
 
+    private fun resolveDarkFlag(context: Context, themeMode: ThemeMode): Boolean = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> {
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+    }
+
+    private fun buildWidgetHtmlDocument(
+        appContext: Context,
+        widget: WidgetEntity,
+        colorScheme: ColorScheme,
+        paletteName: String,
+        isDark: Boolean,
+        textScale: Float
+    ): String {
+        val state = WidgetStateStore.loadState(appContext, widget.id)
+        return HtmlWidgetDocumentBuilder.buildPreviewDocument(
+            htmlCode = widget.htmlCode,
+            cssCode = widget.cssCode,
+            jsCode = widget.jsCode,
+            useMaterialTokens = widget.useMaterialTokens,
+            colorScheme = colorScheme,
+            phpCode = widget.phpCode,
+            widgetTitle = widget.title,
+            widgetSize = widget.sizePreset,
+            textScale = textScale,
+            backgroundAlpha = widget.backgroundAlpha,
+            backgroundColorHex = widget.backgroundColorHex,
+            shadowElevationDp = widget.shadowElevationDp,
+            phpAutoescape = widget.phpAutoescape,
+            widgetState = state,
+            onPhpStateUpdated = { updated -> WidgetStateStore.saveState(appContext, updated, localWidgetId = widget.id) },
+            enableBridge = true,
+            enableMutationObserver = true,
+            paletteName = paletteName,
+            isDarkTheme = isDark
+        )
+    }
+
     suspend fun renderSnapshotForAppWidget(
         context: Context,
         appWidgetId: Int,
@@ -119,23 +177,42 @@ object HeadlessWidgetRuntimePool {
         val themePrefs = runCatching {
             ThemePreferencesRepository(appContext).preferencesFlow.first()
         }.getOrNull()
+        val themeMode = themePrefs?.themeMode ?: ThemeMode.SYSTEM
+        val effectivePalette = resolveEffectivePalette(
+            appPalette = themePrefs?.palette ?: MaterialYouPalette.DYNAMIC,
+            paletteOverride = widget.paletteOverride
+        )
         val colorScheme = resolveWidgetCraftColorScheme(
             context = appContext,
-            themeMode = themePrefs?.themeMode ?: ThemeMode.SYSTEM,
-            palette = themePrefs?.palette ?: MaterialYouPalette.DYNAMIC
+            themeMode = themeMode,
+            palette = effectivePalette
         )
+        val isDark = resolveDarkFlag(appContext, themeMode)
+        val textScale = appContext.resources.configuration.fontScale.coerceIn(0.6f, 2.5f)
         val preset = WidgetSizePreset.fromRaw(widget.sizePreset)
         val density = appContext.resources.displayMetrics.density
         val (widthPx, heightPx) = resolveWebViewRenderSize(preset, minWidthDp, minHeightDp, density)
-        val htmlDoc = HtmlWidgetDocumentBuilder.buildPreviewDocument(
-            htmlCode = widget.htmlCode,
-            cssCode = widget.cssCode,
-            jsCode = widget.jsCode,
-            useMaterialTokens = widget.useMaterialTokens,
+        val htmlDoc = buildWidgetHtmlDocument(
+            appContext = appContext,
+            widget = widget,
             colorScheme = colorScheme,
-            phpCode = widget.phpCode,
-            widgetTitle = widget.title,
-            widgetSize = widget.sizePreset
+            paletteName = effectivePalette.name.lowercase(),
+            isDark = isDark,
+            textScale = textScale
+        )
+        val themeJson = WidgetCraftBridge.buildThemeJson(
+            colorScheme = colorScheme,
+            paletteName = effectivePalette.name.lowercase(),
+            isDark = isDark,
+            textScale = textScale
+        )
+        val deviceJson = WidgetCraftBridge.buildDeviceJson(
+            widthPx = widthPx,
+            heightPx = heightPx,
+            density = density,
+            fontScale = textScale,
+            widgetSize = widget.sizePreset,
+            isDark = isDark
         )
         val signature = htmlDoc.hashCode()
 
@@ -147,38 +224,49 @@ object HeadlessWidgetRuntimePool {
             signature = signature,
             widthPx = widthPx,
             heightPx = heightPx,
+            themeJson = themeJson,
+            deviceJson = deviceJson,
             forceReload = false
         ) ?: return Result.failure(IllegalStateException("Не удалось инициализировать WebView"))
 
         var entry = initialLoad.first
         val wasReused = initialLoad.second
+        entry.isRendering = true
 
-        if (forceTickOrReload && wasReused) {
-            val tickOutcome = withContext(Dispatchers.Main.immediate) {
-                evaluateWidgetUpdateHookOnMain(entry.webView)
+        try {
+            if (forceTickOrReload && wasReused) {
+                val tickOutcome = withContext(Dispatchers.Main.immediate) {
+                    evaluateWidgetUpdateHookOnMain(entry.webView)
+                }
+                if (tickOutcome == "hook") {
+                    delay(35L)
+                } else {
+                    val reloaded = ensureLoadedEntry(
+                        appContext = appContext,
+                        appWidgetId = appWidgetId,
+                        localWidgetId = widget.id,
+                        htmlDocument = htmlDoc,
+                        signature = signature,
+                        widthPx = widthPx,
+                        heightPx = heightPx,
+                        themeJson = themeJson,
+                        deviceJson = deviceJson,
+                        forceReload = true
+                    ) ?: return Result.failure(IllegalStateException("Не удалось обновить WebView"))
+                    entry = reloaded.first
+                    entry.isRendering = true
+                }
             }
-            if (tickOutcome == "hook") {
-                delay(35L)
-            } else {
-                val reloaded = ensureLoadedEntry(
-                    appContext = appContext,
-                    appWidgetId = appWidgetId,
-                    localWidgetId = widget.id,
-                    htmlDocument = htmlDoc,
-                    signature = signature,
-                    widthPx = widthPx,
-                    heightPx = heightPx,
-                    forceReload = true
-                ) ?: return Result.failure(IllegalStateException("Не удалось обновить WebView"))
-                entry = reloaded.first
-            }
+
+            val bitmap = withContext(Dispatchers.Main.immediate) {
+                captureBitmapOnMain(entry.webView, widthPx, heightPx)
+            } ?: return Result.failure(IllegalStateException("Не удалось отрисовать виджет"))
+
+            entry.lastCaptureAtMs = System.currentTimeMillis()
+            return saveInstanceBitmap(appContext, appWidgetId, bitmap)
+        } finally {
+            entry.isRendering = false
         }
-
-        val bitmap = withContext(Dispatchers.Main.immediate) {
-            captureBitmapOnMain(entry.webView, widthPx, heightPx)
-        } ?: return Result.failure(IllegalStateException("Не удалось отрисовать виджет"))
-
-        return saveInstanceBitmap(appContext, appWidgetId, bitmap)
     }
 
     suspend fun dispatchTapAndRender(
@@ -188,29 +276,49 @@ object HeadlessWidgetRuntimePool {
         normX: Float,
         normY: Float,
         minWidthDp: Int = 0,
-        minHeightDp: Int = 0
+        minHeightDp: Int = 0,
+        gestureType: WidgetGestureType = WidgetGestureType.TAP
     ): Result<Unit> = runtimeMutex.withLock {
         val appContext = context.applicationContext
         val themePrefs = runCatching {
             ThemePreferencesRepository(appContext).preferencesFlow.first()
         }.getOrNull()
+        val themeMode = themePrefs?.themeMode ?: ThemeMode.SYSTEM
+        val effectivePalette = resolveEffectivePalette(
+            appPalette = themePrefs?.palette ?: MaterialYouPalette.DYNAMIC,
+            paletteOverride = widget.paletteOverride
+        )
         val colorScheme = resolveWidgetCraftColorScheme(
             context = appContext,
-            themeMode = themePrefs?.themeMode ?: ThemeMode.SYSTEM,
-            palette = themePrefs?.palette ?: MaterialYouPalette.DYNAMIC
+            themeMode = themeMode,
+            palette = effectivePalette
         )
+        val isDark = resolveDarkFlag(appContext, themeMode)
+        val textScale = appContext.resources.configuration.fontScale.coerceIn(0.6f, 2.5f)
         val preset = WidgetSizePreset.fromRaw(widget.sizePreset)
         val density = appContext.resources.displayMetrics.density
         val (widthPx, heightPx) = resolveWebViewRenderSize(preset, minWidthDp, minHeightDp, density)
-        val htmlDoc = HtmlWidgetDocumentBuilder.buildPreviewDocument(
-            htmlCode = widget.htmlCode,
-            cssCode = widget.cssCode,
-            jsCode = widget.jsCode,
-            useMaterialTokens = widget.useMaterialTokens,
+        val htmlDoc = buildWidgetHtmlDocument(
+            appContext = appContext,
+            widget = widget,
             colorScheme = colorScheme,
-            phpCode = widget.phpCode,
-            widgetTitle = widget.title,
-            widgetSize = widget.sizePreset
+            paletteName = effectivePalette.name.lowercase(),
+            isDark = isDark,
+            textScale = textScale
+        )
+        val themeJson = WidgetCraftBridge.buildThemeJson(
+            colorScheme = colorScheme,
+            paletteName = effectivePalette.name.lowercase(),
+            isDark = isDark,
+            textScale = textScale
+        )
+        val deviceJson = WidgetCraftBridge.buildDeviceJson(
+            widthPx = widthPx,
+            heightPx = heightPx,
+            density = density,
+            fontScale = textScale,
+            widgetSize = widget.sizePreset,
+            isDark = isDark
         )
         val signature = htmlDoc.hashCode()
 
@@ -222,20 +330,66 @@ object HeadlessWidgetRuntimePool {
             signature = signature,
             widthPx = widthPx,
             heightPx = heightPx,
+            themeJson = themeJson,
+            deviceJson = deviceJson,
             forceReload = false
         )?.first ?: return Result.failure(IllegalStateException("Не удалось инициализировать WebView"))
 
-        val bitmap = withContext(Dispatchers.Main.immediate) {
-            executeTapAndCaptureOnMain(
-                webView = entry.webView,
-                widthPx = widthPx,
-                heightPx = heightPx,
-                normX = normX.coerceIn(0.02f, 0.98f),
-                normY = normY.coerceIn(0.02f, 0.98f)
-            )
-        } ?: return Result.failure(IllegalStateException("Не удалось отрисовать обновление виджета"))
+        entry.isRendering = true
+        try {
+            val bitmap = withContext(Dispatchers.Main.immediate) {
+                executeTapAndCaptureOnMain(
+                    webView = entry.webView,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    normX = normX.coerceIn(0.02f, 0.98f),
+                    normY = normY.coerceIn(0.02f, 0.98f),
+                    gestureType = gestureType
+                )
+            } ?: return Result.failure(IllegalStateException("Не удалось отрисовать обновление виджета"))
 
-        return saveInstanceBitmap(appContext, appWidgetId, bitmap)
+            entry.lastCaptureAtMs = System.currentTimeMillis()
+            return saveInstanceBitmap(appContext, appWidgetId, bitmap)
+        } finally {
+            entry.isRendering = false
+        }
+    }
+
+    private fun handleMutationAutoRedraw(appContext: Context, appWidgetId: Int) {
+        val currentEntry = entries[appWidgetId] ?: return
+        val now = System.currentTimeMillis()
+        if (currentEntry.isRendering || (now - currentEntry.lastCaptureAtMs) < 650L) {
+            return
+        }
+        poolScope.launch {
+            var didSave = false
+            runtimeMutex.withLock {
+                val entry = entries[appWidgetId] ?: return@withLock
+                val nowInner = System.currentTimeMillis()
+                if (entry.isRendering || (nowInner - entry.lastCaptureAtMs) < 650L) {
+                    return@withLock
+                }
+                entry.isRendering = true
+                try {
+                    val bitmap = withContext(Dispatchers.Main.immediate) {
+                        captureBitmapOnMain(entry.webView, entry.widthPx, entry.heightPx)
+                    } ?: return@withLock
+                    entry.lastCaptureAtMs = System.currentTimeMillis()
+                    didSave = saveInstanceBitmap(appContext, appWidgetId, bitmap).isSuccess
+                } finally {
+                    entry.isRendering = false
+                }
+            }
+            if (didSave) {
+                WidgetBindingStore.markRenderedNow(appContext, appWidgetId)
+                WidgetCraftAppWidgetProvider.updateAppWidgetSuspend(
+                    context = appContext,
+                    appWidgetManager = AppWidgetManager.getInstance(appContext),
+                    appWidgetId = appWidgetId,
+                    forceRerender = false
+                )
+            }
+        }
     }
 
     private suspend fun saveInstanceBitmap(
@@ -296,7 +450,7 @@ object HeadlessWidgetRuntimePool {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private suspend fun ensureLoadedEntry(
         appContext: Context,
         appWidgetId: Int,
@@ -305,6 +459,8 @@ object HeadlessWidgetRuntimePool {
         signature: Int,
         widthPx: Int,
         heightPx: Int,
+        themeJson: String,
+        deviceJson: String,
         forceReload: Boolean
     ): Pair<RuntimeEntry, Boolean>? = withContext(Dispatchers.Main.immediate) {
         val existing = entries[appWidgetId]
@@ -313,6 +469,8 @@ object HeadlessWidgetRuntimePool {
             existing.localWidgetId == localWidgetId &&
             existing.contentSignature == signature
         ) {
+            existing.themeJson = themeJson
+            existing.deviceJson = deviceJson
             if (existing.widthPx != widthPx || existing.heightPx != heightPx) {
                 existing.widthPx = widthPx
                 existing.heightPx = heightPx
@@ -328,6 +486,7 @@ object HeadlessWidgetRuntimePool {
 
         existing?.let { old ->
             runCatching {
+                old.webView.removeJavascriptInterface(WidgetCraftBridge.NATIVE_INTERFACE_NAME)
                 old.webView.stopLoading()
                 old.webView.destroy()
             }
@@ -351,6 +510,46 @@ object HeadlessWidgetRuntimePool {
                 useWideViewPort = true
             }
         }
+
+        val entry = RuntimeEntry(
+            webView = webView,
+            localWidgetId = localWidgetId,
+            contentSignature = signature,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            themeJson = themeJson,
+            deviceJson = deviceJson,
+            lastCaptureAtMs = System.currentTimeMillis()
+        )
+
+        val bridge = WidgetCraftBridge(
+            context = appContext,
+            localWidgetId = localWidgetId,
+            themeJsonProvider = { entry.themeJson },
+            deviceJsonProvider = { entry.deviceJson },
+            onRefreshRequested = {
+                poolScope.launch {
+                    WidgetCraftAppWidgetProvider.updateAppWidgetSuspend(
+                        context = appContext,
+                        appWidgetManager = AppWidgetManager.getInstance(appContext),
+                        appWidgetId = appWidgetId,
+                        forceRerender = true
+                    )
+                }
+            },
+            onOpenAppScreen = { screen ->
+                val intent = Intent(appContext, MainActivity::class.java).apply {
+                    putExtra(WidgetCraftAppWidgetProvider.EXTRA_EDIT_WIDGET_ID, localWidgetId)
+                    putExtra(WidgetCraftAppWidgetProvider.EXTRA_OPEN_SCREEN, screen)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                runCatching { appContext.startActivity(intent) }
+            },
+            onDomMutated = {
+                handleMutationAutoRedraw(appContext, appWidgetId)
+            }
+        )
+        webView.addJavascriptInterface(bridge, WidgetCraftBridge.NATIVE_INTERFACE_NAME)
 
         val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
         val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
@@ -385,19 +584,15 @@ object HeadlessWidgetRuntimePool {
 
         if (!loaded) {
             runCatching {
+                webView.removeJavascriptInterface(WidgetCraftBridge.NATIVE_INTERFACE_NAME)
                 webView.stopLoading()
                 webView.destroy()
             }
             return@withContext null
         }
 
-        RuntimeEntry(
-            webView = webView,
-            localWidgetId = localWidgetId,
-            contentSignature = signature,
-            widthPx = widthPx,
-            heightPx = heightPx
-        ).also { entries[appWidgetId] = it } to false
+        entries[appWidgetId] = entry
+        return@withContext entry to false
     }
 
     private suspend fun evaluateWidgetUpdateHookOnMain(webView: WebView): String? {
@@ -484,52 +679,30 @@ object HeadlessWidgetRuntimePool {
         widthPx: Int,
         heightPx: Int,
         normX: Float,
-        normY: Float
+        normY: Float,
+        gestureType: WidgetGestureType = WidgetGestureType.TAP
     ): Bitmap? {
         val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
         val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
         webView.measure(wSpec, hSpec)
         webView.layout(0, 0, widthPx, heightPx)
 
+        val gestureWire = gestureType.wireValue
         val jsTapScript = """
-            (function(nx, ny) {
+            (function(nx, ny, gesture) {
+              if (typeof window.__wcDispatchGesture === 'function') {
+                return window.__wcDispatchGesture(nx, ny, gesture, $widthPx, $heightPx);
+              }
               var w = window.innerWidth || document.documentElement.clientWidth || $widthPx;
               var h = window.innerHeight || document.documentElement.clientHeight || $heightPx;
               var px = nx * w;
               var py = ny * h;
-              var el = document.elementFromPoint(px, py);
-              var selector = 'button, a, input, select, textarea, label, [role="button"], [onclick], .btn, .k, .key, .chip, .card';
-              var target = el ? el.closest(selector) : null;
-              if (!target) {
-                var all = Array.from(document.querySelectorAll(selector));
-                var best = null;
-                var bestDist = 1e9;
-                for (var i = 0; i < all.length; i++) {
-                  var r = all[i].getBoundingClientRect();
-                  if (r.width <= 0 || r.height <= 0) continue;
-                  var cx = Math.max(r.left, Math.min(px, r.right));
-                  var cy = Math.max(r.top, Math.min(py, r.bottom));
-                  var d = Math.hypot(px - cx, py - cy);
-                  if (d < bestDist && d <= Math.min(w, h) * 0.08) {
-                    bestDist = d;
-                    best = all[i];
-                  }
-                }
-                target = best || el;
-              }
+              var target = document.elementFromPoint(px, py);
               if (target) {
-                if (target.tagName === 'INPUT' && (target.type === 'checkbox' || target.type === 'radio')) {
-                  target.click();
-                } else {
-                  target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
-                  target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
-                  target.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
-                  target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
-                  target.click();
-                }
+                target.click();
               }
               return !!target;
-            })($normX, $normY);
+            })($normX, $normY, '$gestureWire');
         """.trimIndent()
 
         withTimeoutOrNull(800L) {

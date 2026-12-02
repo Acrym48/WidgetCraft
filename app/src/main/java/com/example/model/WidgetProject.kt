@@ -134,6 +134,22 @@ enum class WidgetRefreshInterval(
     }
 }
 
+enum class WidgetGestureType(val rawValue: String) {
+    TAP("tap"),
+    DOUBLE_TAP("double_tap"),
+    LONG_PRESS("long_press");
+
+    val wireValue: String
+        get() = rawValue
+
+    companion object {
+        fun fromRaw(raw: String?): WidgetGestureType =
+            entries.firstOrNull { it.rawValue.equals(raw, ignoreCase = true) } ?: TAP
+
+        fun fromWireValue(raw: String?): WidgetGestureType = fromRaw(raw)
+    }
+}
+
 data class WidgetProject(
     val id: Long = 0L,
     val title: String = "",
@@ -148,6 +164,11 @@ data class WidgetProject(
     val refreshIntervalMinutes: Int = 0,
     val refreshIntervalSeconds: Int = 0,
     val refreshIntervalMillis: Long = 0L,
+    val paletteOverride: String = "",
+    val backgroundAlpha: Float = 1.0f,
+    val backgroundColorHex: String = "",
+    val shadowElevationDp: Float = 0.0f,
+    val phpAutoescape: Boolean = true,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 ) {

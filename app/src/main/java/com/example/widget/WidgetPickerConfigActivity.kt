@@ -43,9 +43,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,11 +56,15 @@ import com.example.MainActivity
 import com.example.data.ThemePreferences
 import com.example.data.ThemePreferencesRepository
 import com.example.data.WidgetRepository
+import com.example.data.WidgetStateStore
 import com.example.data.local.AppDatabase
 import com.example.model.WidgetProject
 import com.example.model.WidgetTemplate
 import com.example.model.WidgetTemplates
+import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.WidgetCraftTheme
+import com.example.ui.theme.resolveEffectivePalette
+import com.example.ui.theme.resolveWidgetCraftColorScheme
 import com.example.ui.webview.HtmlWidgetDocumentBuilder
 import com.example.ui.webview.WidgetAspectStage
 import kotlinx.coroutines.launch
@@ -103,6 +110,7 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                 palette = themePrefs.palette
             ) {
                 WidgetPickerScreen(
+                    themePrefs = themePrefs,
                     savedWidgets = savedWidgets,
                     currentlyBoundId = currentlyBoundId,
                     onEditCurrentInStudio = { widgetId ->
@@ -128,6 +136,7 @@ class WidgetPickerConfigActivity : ComponentActivity() {
     @Composable
     @OptIn(ExperimentalMaterial3Api::class)
     private fun WidgetPickerScreen(
+        themePrefs: ThemePreferences,
         savedWidgets: List<WidgetProject>,
         currentlyBoundId: Long?,
         onEditCurrentInStudio: (Long) -> Unit,
@@ -136,7 +145,15 @@ class WidgetPickerConfigActivity : ComponentActivity() {
         onCancel: () -> Unit
     ) {
         val scope = rememberCoroutineScope()
+        val context = LocalContext.current
         val colorScheme = MaterialTheme.colorScheme
+        val systemDark = isSystemInDarkTheme()
+        val isDark = when (themePrefs.themeMode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> systemDark
+        }
+        val textScale = LocalDensity.current.fontScale.coerceIn(0.6f, 2.5f)
         var isApplying by remember { mutableStateOf(false) }
 
         Scaffold(
@@ -190,22 +207,42 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                             )
                         }
                         items(savedWidgets, key = { "w_${it.id}" }) { widget ->
+                            val effectivePalette = resolveEffectivePalette(themePrefs.palette, widget.paletteOverride)
+                            val widgetColorScheme = remember(context, themePrefs.themeMode, effectivePalette) {
+                                resolveWidgetCraftColorScheme(
+                                    context = context,
+                                    themeMode = themePrefs.themeMode,
+                                    palette = effectivePalette
+                                )
+                            }
                             PickerCard(
                                 title = widget.title,
                                 subtitle = widget.description.ifBlank { widget.resolvedSizePreset().label },
-                                htmlDoc = remember(widget, colorScheme) {
+                                htmlDoc = remember(widget, widgetColorScheme, textScale, isDark) {
                                     HtmlWidgetDocumentBuilder.buildPreviewDocument(
                                         htmlCode = widget.htmlCode,
                                         cssCode = widget.cssCode,
                                         jsCode = widget.jsCode,
                                         useMaterialTokens = widget.useMaterialTokens,
-                                        colorScheme = colorScheme,
+                                        colorScheme = widgetColorScheme,
                                         phpCode = widget.phpCode,
                                         widgetTitle = widget.title,
-                                        widgetSize = widget.sizePreset
+                                        widgetSize = widget.sizePreset,
+                                        textScale = textScale,
+                                        backgroundAlpha = widget.backgroundAlpha,
+                                        backgroundColorHex = widget.backgroundColorHex,
+                                        shadowElevationDp = widget.shadowElevationDp,
+                                        phpAutoescape = widget.phpAutoescape,
+                                        widgetState = WidgetStateStore.loadState(context, widget.id),
+                                        enableMutationObserver = false,
+                                        paletteName = effectivePalette.name.lowercase(),
+                                        isDarkTheme = isDark
                                     )
                                 },
                                 aspectRatio = widget.resolvedSizePreset().aspectRatio,
+                                textScale = textScale,
+                                isDarkTheme = isDark,
+                                previewDescription = "Предпросмотр ${widget.title}",
                                 isSelected = widget.id == currentlyBoundId,
                                 onClick = {
                                     if (!isApplying) {
@@ -229,7 +266,7 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                         PickerCard(
                             title = template.title,
                             subtitle = template.description,
-                            htmlDoc = remember(template, colorScheme) {
+                            htmlDoc = remember(template, colorScheme, textScale, isDark) {
                                 HtmlWidgetDocumentBuilder.buildPreviewDocument(
                                     htmlCode = template.htmlCode,
                                     cssCode = template.cssCode,
@@ -238,10 +275,16 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                                     colorScheme = colorScheme,
                                     phpCode = template.phpCode,
                                     widgetTitle = template.title,
-                                    widgetSize = template.sizePreset.rawValue
+                                    widgetSize = template.sizePreset.rawValue,
+                                    textScale = textScale,
+                                    enableMutationObserver = false,
+                                    isDarkTheme = isDark
                                 )
                             },
                             aspectRatio = template.sizePreset.aspectRatio,
+                            textScale = textScale,
+                            isDarkTheme = isDark,
+                            previewDescription = "Шаблон ${template.title}",
                             isSelected = false,
                             onClick = {
                                 if (!isApplying) {
@@ -285,6 +328,9 @@ class WidgetPickerConfigActivity : ComponentActivity() {
         subtitle: String,
         htmlDoc: String,
         aspectRatio: Float?,
+        textScale: Float,
+        isDarkTheme: Boolean,
+        previewDescription: String,
         isSelected: Boolean,
         onClick: () -> Unit
     ) {
@@ -311,6 +357,9 @@ class WidgetPickerConfigActivity : ComponentActivity() {
                         aspectRatio = aspectRatio,
                         cornerRadius = 12.dp,
                         interactive = false,
+                        isDarkTheme = isDarkTheme,
+                        textScale = textScale,
+                        previewDescription = previewDescription,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(6.dp)

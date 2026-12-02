@@ -9,11 +9,13 @@ import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
+import android.os.UserManager
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import com.example.R
 import com.example.data.local.AppDatabase
+import com.example.model.WidgetGestureType
 import com.example.model.WidgetSizePreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,17 +55,26 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
             }
 
             ACTION_WIDGET_TAP -> {
+                if (!isUserUnlocked(context)) return
                 val appWidgetId = intent.getIntExtra(
                     AppWidgetManager.EXTRA_APPWIDGET_ID,
                     AppWidgetManager.INVALID_APPWIDGET_ID
                 )
                 val normX = intent.getFloatExtra(EXTRA_TAP_NORM_X, 0.5f)
                 val normY = intent.getFloatExtra(EXTRA_TAP_NORM_Y, 0.5f)
+                val explicitGesture = intent.getStringExtra(EXTRA_GESTURE_TYPE)
+                    ?.let { WidgetGestureType.fromWireValue(it) }
                 if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                     val pendingResult = goAsync()
                     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                         try {
                             val appContext = context.applicationContext
+                            val gestureType = explicitGesture ?: WidgetBindingStore.detectAndRecordTapGesture(
+                                context = appContext,
+                                appWidgetId = appWidgetId,
+                                normX = normX,
+                                normY = normY
+                            )
                             val appWidgetManager = AppWidgetManager.getInstance(appContext)
                             val boundId = WidgetBindingStore.getWidgetId(appContext, appWidgetId)
                             val dao = AppDatabase.getInstance(appContext).widgetDao()
@@ -81,7 +92,8 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                                     normX = normX,
                                     normY = normY,
                                     minWidthDp = cellW,
-                                    minHeightDp = cellH
+                                    minHeightDp = cellH,
+                                    gestureType = gestureType
                                 )
                                 if (renderRes.isSuccess) {
                                     WidgetBindingStore.markRenderedNow(appContext, appWidgetId)
@@ -100,12 +112,21 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
             }
 
             ACTION_BACKGROUND_REFRESH,
+            Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            Intent.ACTION_USER_UNLOCKED,
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED -> {
+                if (!isUserUnlocked(context)) {
+                    // Direct Boot: Credential-Encrypted storage (Room DB & SharedPreferences) is unavailable
+                    // until the user unlocks the device and ACTION_USER_UNLOCKED / ACTION_BOOT_COMPLETED arrives.
+                    return
+                }
                 val forceAll = intent.action == Intent.ACTION_TIME_CHANGED ||
                     intent.action == Intent.ACTION_TIMEZONE_CHANGED ||
+                    intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
+                    intent.action == Intent.ACTION_USER_UNLOCKED ||
                     intent.action == Intent.ACTION_BOOT_COMPLETED ||
                     intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
                 val pendingResult = goAsync()
@@ -128,7 +149,7 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        if (appWidgetIds.isEmpty()) return
+        if (appWidgetIds.isEmpty() || !isUserUnlocked(context)) return
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
@@ -190,8 +211,10 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
         const val ACTION_BACKGROUND_REFRESH = "com.example.widget.ACTION_BACKGROUND_REFRESH"
         const val EXTRA_LOCAL_WIDGET_ID = "extra_local_widget_id"
         const val EXTRA_EDIT_WIDGET_ID = "extra_edit_widget_id"
+        const val EXTRA_OPEN_SCREEN = "extra_open_screen"
         const val EXTRA_TAP_NORM_X = "extra_tap_norm_x"
         const val EXTRA_TAP_NORM_Y = "extra_tap_norm_y"
+        const val EXTRA_GESTURE_TYPE = "extra_gesture_type"
 
         private val TOUCH_CELL_IDS = intArrayOf(
             R.id.touch_0_0, R.id.touch_0_1, R.id.touch_0_2, R.id.touch_0_3,
@@ -201,6 +224,52 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
             R.id.touch_4_0, R.id.touch_4_1, R.id.touch_4_2, R.id.touch_4_3,
             R.id.touch_5_0, R.id.touch_5_1, R.id.touch_5_2, R.id.touch_5_3
         )
+
+        fun isUserUnlocked(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
+            val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+            return userManager?.isUserUnlocked ?: true
+        }
+
+        /**
+         * Projects the center of touch-grid cell ([col], [row]) onto normalized [0..1] widget
+         * coordinates by accounting for real AppWidgetOptions host dimensions and ImageView
+         * `fitCenter` letterboxing/pillarboxing of the rendered widget aspect ratio.
+         */
+        fun computeNormalizedTapFromGridCell(
+            col: Int,
+            row: Int,
+            hostWidthDp: Int,
+            hostHeightDp: Int,
+            renderedAspectRatio: Float?,
+            gridCols: Int = 4,
+            gridRows: Int = 6
+        ): Pair<Float, Float> {
+            val safeCols = gridCols.coerceAtLeast(1)
+            val safeRows = gridRows.coerceAtLeast(1)
+            val hostNormX = (col.coerceIn(0, safeCols - 1) + 0.5f) / safeCols.toFloat()
+            val hostNormY = (row.coerceIn(0, safeRows - 1) + 0.5f) / safeRows.toFloat()
+
+            if (hostWidthDp <= 0 || hostHeightDp <= 0 || renderedAspectRatio == null || renderedAspectRatio <= 0f) {
+                return hostNormX.coerceIn(0.02f, 0.98f) to hostNormY.coerceIn(0.02f, 0.98f)
+            }
+
+            val hostRatio = hostWidthDp.toFloat() / hostHeightDp.toFloat()
+            var mappedX = hostNormX
+            var mappedY = hostNormY
+
+            if (hostRatio > renderedAspectRatio) {
+                val drawWidthFraction = (renderedAspectRatio / hostRatio).coerceIn(0.1f, 1f)
+                val leftInset = (1f - drawWidthFraction) * 0.5f
+                mappedX = (hostNormX - leftInset) / drawWidthFraction
+            } else if (hostRatio < renderedAspectRatio) {
+                val drawHeightFraction = (hostRatio / renderedAspectRatio).coerceIn(0.1f, 1f)
+                val topInset = (1f - drawHeightFraction) * 0.5f
+                mappedY = (hostNormY - topInset) / drawHeightFraction
+            }
+
+            return mappedX.coerceIn(0.02f, 0.98f) to mappedY.coerceIn(0.02f, 0.98f)
+        }
 
         fun providerClassForPreset(preset: WidgetSizePreset): Class<out WidgetCraftAppWidgetProvider> =
             when (preset) {
@@ -299,14 +368,15 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
             val instanceFile = WidgetBindingStore.instanceSnapshotFile(context, appWidgetId)
             val sharedFile = widget?.let { WidgetBindingStore.snapshotFile(context, it.id) }
 
+            val (hostWidthDp, hostHeightDp) = resolveCellBoundsDp(context, appWidgetManager, appWidgetId)
+
             if (widget != null && (forceRerender || !instanceFile.exists())) {
-                val (cellW, cellH) = resolveCellBoundsDp(context, appWidgetManager, appWidgetId)
                 val renderRes = HeadlessWidgetRuntimePool.renderSnapshotForAppWidget(
                     context = context,
                     appWidgetId = appWidgetId,
                     widget = widget,
-                    minWidthDp = cellW,
-                    minHeightDp = cellH,
+                    minWidthDp = hostWidthDp,
+                    minHeightDp = hostHeightDp,
                     forceTickOrReload = forceRerender
                 )
                 if (renderRes.isSuccess) {
@@ -344,6 +414,13 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                 )
             }
 
+            val renderedAspectRatio = when {
+                bitmap != null && bitmap.width > 0 && bitmap.height > 0 ->
+                    bitmap.width.toFloat() / bitmap.height.toFloat()
+                widget != null -> WidgetSizePreset.fromRaw(widget.sizePreset).aspectRatio
+                else -> null
+            }
+
             val receiverClass = appWidgetManager.getAppWidgetInfo(appWidgetId)?.provider?.className
                 ?.let { runCatching { Class.forName(it) }.getOrNull() }
                 ?: WidgetCraftAppWidgetProvider::class.java
@@ -352,8 +429,13 @@ open class WidgetCraftAppWidgetProvider : AppWidgetProvider() {
                 for (col in 0 until 4) {
                     val idx = row * 4 + col
                     val cellId = TOUCH_CELL_IDS[idx]
-                    val normX = (col + 0.5f) / 4f
-                    val normY = (row + 0.5f) / 6f
+                    val (normX, normY) = computeNormalizedTapFromGridCell(
+                        col = col,
+                        row = row,
+                        hostWidthDp = hostWidthDp,
+                        hostHeightDp = hostHeightDp,
+                        renderedAspectRatio = renderedAspectRatio
+                    )
                     val tapIntent = Intent(context, receiverClass).apply {
                         action = ACTION_WIDGET_TAP
                         putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)

@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var pendingEditWidgetId by mutableStateOf<Long?>(null)
+    private var pendingOpenScreen by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +42,9 @@ class MainActivity : ComponentActivity() {
                 WidgetCraftRoot(
                     themePrefs = themePrefs,
                     editWidgetIdRequest = pendingEditWidgetId,
+                    openScreenRequest = pendingOpenScreen,
                     onConsumeEditWidgetRequest = { pendingEditWidgetId = null },
+                    onConsumeOpenScreenRequest = { pendingOpenScreen = null },
                     onThemeModeChange = { mode ->
                         scope.launch { themeRepo.setThemeMode(mode) }
                     },
@@ -63,6 +66,12 @@ class MainActivity : ComponentActivity() {
         val widgetId = intent?.getLongExtra(WidgetCraftAppWidgetProvider.EXTRA_EDIT_WIDGET_ID, -1L) ?: -1L
         if (widgetId > 0L) {
             pendingEditWidgetId = widgetId
+        }
+        val screen = intent?.getStringExtra(WidgetCraftAppWidgetProvider.EXTRA_OPEN_SCREEN)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (screen != null) {
+            pendingOpenScreen = screen
         }
     }
 }

@@ -1,11 +1,13 @@
 package com.example
 
+import android.webkit.JavascriptInterface
 import com.example.data.WidgetArchiveExporter
 import com.example.data.WidgetArchiveManifest
 import com.example.model.WidgetSizePreset
 import com.example.model.WidgetTemplates
 import com.example.ui.theme.SageLightColorScheme
 import com.example.ui.webview.HtmlWidgetDocumentBuilder
+import com.example.ui.webview.WidgetCraftBridge
 import com.example.widget.HeadlessWidgetRuntimePool
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -143,5 +145,64 @@ class HtmlWidgetDocumentBuilderTest {
         assertEquals(createdAt, manifest.createdAtMillis)
         assertTrue(manifest.createdAtIso.endsWith("Z"))
         assertEquals(WidgetSizePreset.TWO_BY_TWO.rawValue, manifest.sizePreset)
+    }
+
+    @Test
+    fun `preview document injects CSP header, --md-text-scale, surface styling, frozen bridge, and MutationObserver`() {
+        val doc = HtmlWidgetDocumentBuilder.buildPreviewDocument(
+            htmlCode = "<div>OK</div>",
+            cssCode = "",
+            jsCode = "",
+            useMaterialTokens = true,
+            colorScheme = SageLightColorScheme,
+            textScale = 1.35f,
+            backgroundAlpha = 0.75f,
+            backgroundColorHex = "#112233",
+            shadowElevationDp = 8f,
+            enableBridge = true,
+            enableMutationObserver = true,
+            paletteName = "sage_teal",
+            isDarkTheme = true
+        )
+
+        assertTrue(doc.contains("http-equiv=\"Content-Security-Policy\""))
+        assertTrue(doc.contains("default-src 'none'"))
+        assertTrue(doc.contains("--md-text-scale: 1.35;"))
+        assertTrue(doc.contains("rgba(17, 34, 51, 0.75)"))
+        assertTrue(doc.contains("window.WidgetCraft"))
+        assertTrue(doc.contains("Object.freeze"))
+        assertTrue(doc.contains("MutationObserver"))
+    }
+
+    @Test
+    fun `WidgetCraftBridge exposes strictly the five allowlisted JavascriptInterface methods`() {
+        val exposedNames = WidgetCraftBridge::class.java.declaredMethods
+            .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
+            .map { it.name }
+            .toSet()
+
+        assertEquals(
+            setOf("refresh", "openApp", "getTheme", "getDevice", "postMessage"),
+            exposedNames
+        )
+        assertEquals("studio", WidgetCraftBridge.sanitizeScreenRoute("  STUDIO "))
+        assertEquals("widgets", WidgetCraftBridge.sanitizeScreenRoute("unknown_route"))
+        assertNullOrBlankSafeTest()
+    }
+
+    private fun assertNullOrBlankSafeTest() {
+        assertEquals(null, WidgetCraftBridge.sanitizeMessageKey("__widgetcraft_mutation"))
+        assertEquals("my_key-1", WidgetCraftBridge.sanitizeMessageKey("my_key-1"))
+        val devJson = WidgetCraftBridge.buildDeviceJson(
+            widthPx = 320,
+            heightPx = 200,
+            density = 2.0f,
+            fontScale = 1.25f,
+            widgetSize = "4x2",
+            isDark = true,
+            sdkInt = 35
+        )
+        assertTrue(devJson.contains("\"fontScale\":1.25"))
+        assertTrue(devJson.contains("\"widgetSize\":\"4x2\""))
     }
 }
